@@ -38,7 +38,7 @@ def _route_after_evaluation(state: DialecticState) -> str:
     - Rechazada + ≥ 2 intentos → tutor
     - Rechazada + < 2 intentos → committee (otro agente)
     """
-    if state.get("friccion_aprobada", False):
+    if state.get("friccion_aprobada", False) or state.get("force_synthesis", False):
         return "synthesis"
 
     iteracion = state.get("iteracion_actual", 0)

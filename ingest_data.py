@@ -18,7 +18,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-from langchain_community.document_loaders import PyPDFDirectoryLoader
+from langchain_community.document_loaders import PyPDFDirectoryLoader, PyPDFLoader
 from langchain_chroma import Chroma
 from langchain_ollama import OllamaEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
@@ -132,8 +132,12 @@ def _enrich_metadata(documents: list) -> list:
 
         # Derivar dominio del subdirectorio padre
         # data/juridico/Ley_80.pdf → dominio = "juridico"
+        # data/tvec/<Subcarpeta>/guia.pdf → dominio = "tecnico"
+        parts_lower = [p.lower() for p in source_path.parts]
         parent_name = source_path.parent.name
-        if parent_name in ("juridico", "financiero", "tecnico", "general"):
+        if "tvec" in parts_lower or "tecnico" in parts_lower:
+            doc.metadata["dominio"] = "tecnico"
+        elif parent_name in ("juridico", "financiero", "tecnico", "general"):
             doc.metadata["dominio"] = parent_name
         else:
             doc.metadata["dominio"] = "general"
@@ -161,11 +165,12 @@ def _check_ollama_available() -> bool:
 # ---------------------------------------------------------------------------
 # Pipeline principal
 # ---------------------------------------------------------------------------
-def ingest(*, reset: bool = False) -> None:
+def ingest(*, reset: bool = False, file_path: str | list[str] | None = None) -> None:
     """Ejecutar el pipeline de ingestión.
 
     Args:
         reset: Si True, elimina la base de datos existente antes de reingestar.
+        file_path: Si se especifica (uno o varios archivos), ingesta únicamente esos PDFs de forma incremental.
     """
     # 0. Verificar dependencias
     if not DATA_PATH.exists():
@@ -183,12 +188,33 @@ def ingest(*, reset: bool = False) -> None:
         shutil.rmtree(CHROMA_PATH)
 
     # 2. Cargar PDFs
-    logger.info("Cargando documentos desde '%s'...", DATA_PATH)
-    loader = PyPDFDirectoryLoader(str(DATA_PATH))
-    documents = loader.load()
+    if file_path:
+        paths = [file_path] if isinstance(file_path, str) else list(file_path)
+        documents = []
+        for fp in paths:
+            target_pdf = Path(fp).resolve()
+            if not target_pdf.exists():
+                logger.error("No se encontró el archivo PDF: '%s'", target_pdf)
+                continue
+            logger.info("Cargando documento '%s'...", target_pdf)
+            loader = PyPDFLoader(str(target_pdf))
+            documents.extend(loader.load())
+    else:
+        logger.info("Cargando documentos desde '%s' (dominios activos: juridico, financiero, tecnico, general + tvec)...", DATA_PATH)
+        documents = []
+        for dom in ("juridico", "financiero", "tecnico", "general"):
+            dom_dir = DATA_PATH / dom
+            if dom_dir.exists():
+                loader = PyPDFDirectoryLoader(str(dom_dir), recursive=True)
+                documents.extend(loader.load())
+        tvec_dir = DATA_PATH / "tvec"
+        if tvec_dir.exists():
+            for pdf_file in sorted(tvec_dir.rglob("*.pdf")):
+                loader = PyPDFLoader(str(pdf_file))
+                documents.extend(loader.load())
 
     if not documents:
-        logger.warning("No se encontraron documentos PDF en '%s'.", DATA_PATH)
+        logger.warning("No se encontraron documentos PDF.")
         return
 
     unique_sources = {d.metadata.get("source") for d in documents}
@@ -220,12 +246,16 @@ def ingest(*, reset: bool = False) -> None:
             "⚠️ Filtrados %d chunks corruptos o demasiado cortos.", filtered_count
         )
 
-    # Asignar IDs determinísticos para idempotencia
+    # Asignar IDs determinísticos por archivo/página para idempotencia real
     chunk_ids = []
-    for i, chunk in enumerate(chunks):
-        page = chunk.metadata.get("page", 0)
+    per_source_counter: dict[tuple[str, int], int] = {}
+    for chunk in chunks:
+        page = int(chunk.metadata.get("page", 0))
         source = chunk.metadata.get("source", "unknown")
-        chunk_id = _generate_chunk_id(source, page, i)
+        key = (source, page)
+        idx_in_page = per_source_counter.get(key, 0)
+        per_source_counter[key] = idx_in_page + 1
+        chunk_id = _generate_chunk_id(source, page, idx_in_page)
         chunk.metadata["chunk_id"] = chunk_id
         chunk_ids.append(chunk_id)
 
@@ -255,11 +285,32 @@ def ingest(*, reset: bool = False) -> None:
         new_ids = [cid for cid in chunk_ids if cid not in existing_ids]
 
         if new_chunks:
+            total_added = 0
             for batch_start in range(0, len(new_chunks), BATCH_SIZE):
                 batch_end = min(batch_start + BATCH_SIZE, len(new_chunks))
                 batch_chunks = new_chunks[batch_start:batch_end]
                 batch_ids = new_ids[batch_start:batch_end]
-                db.add_documents(batch_chunks, ids=batch_ids)
+                try:
+                    db.add_documents(batch_chunks, ids=batch_ids)
+                    total_added += len(batch_chunks)
+                except Exception as e:
+                    logger.warning(
+                        "  → Lote %d-%d falló (%s). Reintentando chunk a chunk...",
+                        batch_start + 1,
+                        batch_end,
+                        e,
+                    )
+                    for chunk, cid in zip(batch_chunks, batch_ids):
+                        try:
+                            db.add_documents([chunk], ids=[cid])
+                            total_added += 1
+                        except Exception as inner_e:
+                            logger.warning(
+                                "    ✗ Chunk '%s' (pág %s) descartado: %s",
+                                chunk.metadata.get("nombre_corto", "?"),
+                                chunk.metadata.get("page", "?"),
+                                inner_e,
+                            )
                 logger.info(
                     "  → Lote %d-%d de %d procesado.",
                     batch_start + 1,
@@ -268,7 +319,7 @@ def ingest(*, reset: bool = False) -> None:
                 )
             logger.info(
                 "✅ Agregados %d chunks nuevos (%d ya existían).",
-                len(new_chunks),
+                total_added,
                 len(chunks) - len(new_chunks),
             )
         else:
@@ -340,4 +391,8 @@ def ingest(*, reset: bool = False) -> None:
 
 if __name__ == "__main__":
     reset_flag = "--reset" in sys.argv
-    ingest(reset=reset_flag)
+    file_args: list[str] | None = None
+    if "--file" in sys.argv:
+        idx = sys.argv.index("--file")
+        file_args = [a for a in sys.argv[idx + 1:] if not a.startswith("--")]
+    ingest(reset=reset_flag, file_path=file_args)

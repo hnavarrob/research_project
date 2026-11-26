@@ -4,6 +4,7 @@ Soporta:
   - Flujo multi-sección (seccion_actual, secciones_completadas)
   - Comité evaluador (agente_actual, historial_agentes)
   - Tutor (tutor_activado)
+  - Trazabilidad de fallback en evaluación (eval_fallback_used)
   - Telemetría (timestamp_friccion_inicio)
 """
 
@@ -12,12 +13,17 @@ from __future__ import annotations
 from typing import TypedDict
 
 
-class ContractConfig(TypedDict):
-    """Parámetros base del contrato, inmutables durante el flujo."""
+class ContractConfig(TypedDict, total=False):
+    """Parámetros base del contrato, definidos al inicio y enriquecidos con el Caso Maestro TI."""
 
+    entidad: str
     modalidad: str
     objeto: str
     presupuesto: float
+    codigos_unspsc: list[str]
+    referencias_seleccionadas: list[dict]
+    anexo_tecnico_insumo: str
+    cascada_estudio_mercado: str
 
 
 class DialecticState(TypedDict, total=False):
@@ -31,7 +37,7 @@ class DialecticState(TypedDict, total=False):
 
     # Sección actual
     seccion_actual: str            # ID de la sección (ej: "justificacion")
-    seccion_nombre: str            # Nombre legible (ej: "Justificación de la Necesidad")
+    seccion_nombre: str            # Nombre legible (ej: "Justificación y descripción de la necesidad")
 
     # Fase Ideación
     borrador_usuario: str
@@ -48,6 +54,8 @@ class DialecticState(TypedDict, total=False):
     iteracion_actual: int
     max_iteraciones: int
     friccion_aprobada: bool
+    force_synthesis: bool          # True al alcanzar max_iteraciones para avanzar a síntesis sin falsear friccion_aprobada
+    eval_fallback_used: bool       # True si EvaluateNode usó fallback de aprobación por error de parseo/LLM
     tutor_activado: bool
 
     # Fase Síntesis
