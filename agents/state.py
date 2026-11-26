@@ -56,6 +56,8 @@ class DialecticState(TypedDict, total=False):
     friccion_aprobada: bool
     force_synthesis: bool          # True al alcanzar max_iteraciones para avanzar a síntesis sin falsear friccion_aprobada
     eval_fallback_used: bool       # True si EvaluateNode usó fallback de aprobación por error de parseo/LLM
+    motivo_evaluacion: str         # Motivo breve estructurado de EvaluateNode (alimenta siguiente ronda o Tutor)
+    criterio_incumplido: str       # Criterio incumplido cuando veredicto == RECHAZADO
     tutor_activado: bool
 
     # Fase Síntesis

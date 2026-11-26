@@ -11,6 +11,7 @@ Nodos:
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import TYPE_CHECKING, Any
@@ -169,87 +170,86 @@ def _normalize_chunk_text(text: str) -> str:
 
 FALLBACK_COMMITTEE_OBSERVATIONS: dict[tuple[str, str], str] = {
     ("justificacion", "juridico"): (
-        "**Observación:** Su borrador describe la necesidad operativa, pero omite dejar constancia expresa de la "
+        "**Observación:** Su borrador describe la necesidad general, pero omite dejar constancia expresa de la "
         "consulta previa en la Tienda Virtual del Estado Colombiano conforme a los artículos 2.2.1.2.1.2.7 y "
         "2.2.1.2.1.2.9 del Decreto 1082 de 2015.\n"
         "**Pregunta:** ¿Qué verificación previa realizó usted en la Tienda Virtual del Estado Colombiano y por qué "
         "los instrumentos vigentes no cubren esta necesidad?"
     ),
     ("justificacion", "financiero"): (
-        "**Observación:** Su borrador plantea el requerimiento general, pero no dimensiona el impacto económico y "
-        "operativo de las paradas no programadas en los cuarenta equipos fuera de garantía según el artículo "
+        "**Observación:** Su borrador plantea el requerimiento general, pero no dimensiona el impacto operativo y "
+        "económico que tendría para la Entidad no contratar oportunamente esta solución según el artículo "
         "2.2.1.2.1.5.1 numeral 1 del Decreto 1082 de 2015.\n"
-        "**Pregunta:** ¿Qué afectación operativa y de eficiencia del gasto sufriría la Entidad si no contrata "
-        "oportunamente este servicio?"
+        "**Pregunta:** ¿Qué afectación operativa y de eficiencia del gasto sufriría la Entidad si no adelanta "
+        "oportunamente esta contratación?"
     ),
     ("justificacion", "tecnico"): (
-        "**Observación:** Su borrador no detalla el riesgo técnico derivado de operar cuarenta equipos de cómputo "
-        "con más de cuatro años de antigüedad fuera de garantía del fabricante conforme al artículo 2.2.1.2.1.5.1 "
-        "numeral 1 del Decreto 1082 de 2015.\n"
-        "**Pregunta:** ¿Qué riesgos técnicos concretos de indisponibilidad tecnológica enfrenta la Entidad al "
-        "mantener estos cuarenta equipos sin soporte?"
+        "**Observación:** Su borrador no detalla el riesgo técnico concreto de indisponibilidad o falla operativa "
+        "que motiva la contratación conforme al artículo 2.2.1.2.1.5.1 numeral 1 del Decreto 1082 de 2015.\n"
+        "**Pregunta:** ¿Qué riesgos técnicos concretos de continuidad del servicio enfrenta la Entidad de no "
+        "ejecutarse este contrato?"
     ),
     ("objeto_especificaciones", "tecnico"): (
-        "**Observación:** Su borrador enuncia las actividades generales de mantenimiento, pero no fija tiempos "
-        "máximos de respuesta verificables (SLA/ANS) para las atenciones correctivas en sitio conforme al artículo "
-        "2.2.1.2.1.5.1 numeral 3 del Decreto 1082 de 2015.\n"
-        "**Pregunta:** ¿Qué tiempos máximos de atención y solución en sitio exigirá usted al contratista para el "
-        "mantenimiento correctivo?"
+        "**Observación:** Su borrador enuncia las actividades generales del objeto, pero no fija tiempos máximos "
+        "de atención y solución verificables (SLA/ANS) conforme al artículo 2.2.1.2.1.5.1 numeral 3 del Decreto "
+        "1082 de 2015.\n"
+        "**Pregunta:** ¿Qué niveles de servicio y tiempos máximos de atención exigirá usted al contratista para "
+        "verificar el cumplimiento técnico?"
     ),
     ("objeto_especificaciones", "juridico"): (
-        "**Observación:** Su borrador no incorpora una obligación expresa de reserva de la información y custodia "
-        "sobre las unidades de almacenamiento intervenidas conforme al artículo 2.2.1.2.1.5.1 numeral 3 del "
-        "Decreto 1082 de 2015.\n"
-        "**Pregunta:** ¿Qué restricción contractual establecerá usted sobre el retiro o borrado seguro de los "
-        "discos duros intervenidos?"
+        "**Observación:** Su borrador no incorpora una obligación expresa de confidencialidad, reserva de la "
+        "información y custodia sobre los activos o soportes intervenidos conforme al artículo 2.2.1.2.1.5.1 "
+        "numeral 3 del Decreto 1082 de 2015.\n"
+        "**Pregunta:** ¿Qué protocolo jurídico y técnico de custodia y reserva de la información exigirá usted "
+        "durante la ejecución?"
     ),
     ("objeto_especificaciones", "financiero"): (
-        "**Observación:** Su borrador menciona el suministro de repuestos, pero no precisa la regla verificable "
-        "de autorización previa y garantía técnica sobre los repuestos instalados según el artículo 2.2.1.2.1.5.1 "
-        "numeral 3 del Decreto 1082 de 2015.\n"
-        "**Pregunta:** ¿Qué condición de autorización previa y garantía técnica mínima exigirá usted para la "
-        "instalación de repuestos nuevos?"
+        "**Observación:** Su borrador menciona entregables o suministros asociados, pero no precisa la regla "
+        "verificable de autorización previa del supervisor y garantía mínima exigible según el artículo "
+        "2.2.1.2.1.5.1 numeral 3 del Decreto 1082 de 2015.\n"
+        "**Pregunta:** ¿Qué condición de autorización previa y garantía mínima establecerá usted para reconocer "
+        "los bienes o servicios entregados?"
     ),
     ("valor_presupuesto", "financiero"): (
-        "**Observación:** Su borrador no sustenta la depuración técnica y económica de las cotizaciones recibidas "
-        "frente al alcance real del Anexo Técnico antes de fijar el valor estimado conforme al artículo "
-        "2.2.1.2.1.5.1 numeral 4 del Decreto 1082 de 2015.\n"
-        "**Pregunta:** ¿Qué análisis de comparabilidad aplicó usted a las tres cotizaciones del estudio de mercado "
-        "para definir el valor estimado?"
+        "**Observación:** Su borrador no sustenta la depuración técnica y económica de las cotizaciones del "
+        "estudio de mercado frente a los requerimientos reales antes de fijar el valor estimado conforme al "
+        "artículo 2.2.1.2.1.5.1 numeral 4 del Decreto 1082 de 2015.\n"
+        "**Pregunta:** ¿Qué análisis de comparabilidad aplicó usted a las cotizaciones del estudio de mercado "
+        "para determinar el valor estimado?"
     ),
     ("valor_presupuesto", "juridico"): (
-        "**Observación:** Su borrador no precisa el mecanismo de control presupuestal para facturar únicamente "
-        "los repuestos efectivamente autorizados e instalados dentro del límite del CDP conforme al artículo "
-        "2.2.1.2.1.5.1 numerales 4 y 6 del Decreto 1082 de 2015.\n"
-        "**Pregunta:** ¿Qué regla de control presupuestal sobre precios unitarios pactados establecerá usted para "
-        "la bolsa de repuestos?"
+        "**Observación:** Su borrador no precisa el mecanismo de control presupuestal para asegurar que la "
+        "ejecución respete los precios pactados y el respaldo del CDP conforme al artículo 2.2.1.2.1.5.1 "
+        "numerales 4 y 6 del Decreto 1082 de 2015.\n"
+        "**Pregunta:** ¿Qué regla de control presupuestal y sujeción al CDP establecerá usted para la ejecución "
+        "financiera del contrato?"
     ),
     ("valor_presupuesto", "tecnico"): (
-        "**Observación:** Su borrador no verifica si todas las ofertas del estudio de mercado se ajustan "
-        "estrictamente a las especificaciones solicitadas en el Anexo Técnico según el artículo 2.2.1.2.1.5.1 "
-        "numeral 4 del Decreto 1082 de 2015.\n"
-        "**Pregunta:** ¿Cómo depuró usted las cotizaciones que incluyen prestaciones técnicas adicionales no "
-        "solicitadas en el Anexo Técnico?"
+        "**Observación:** Su borrador no verifica si todas las ofertas consideradas en el estudio de mercado se "
+        "ajustan estrictamente al alcance técnico exigido según el artículo 2.2.1.2.1.5.1 numeral 4 del Decreto "
+        "1082 de 2015.\n"
+        "**Pregunta:** ¿Cómo depuró usted las cotizaciones que incluyen prestaciones técnicas distintas a las "
+        "solicitadas por la Entidad?"
     ),
     ("forma_pago_ejecucion", "juridico"): (
         "**Observación:** Su borrador no motiva jurídicamente la decisión de exigir o exonerar garantías de "
         "contratación frente a los riesgos del objeto conforme al artículo 2.2.1.2.1.5.5 del Decreto 1082 de 2015.\n"
-        "**Pregunta:** ¿Cómo sustenta usted la decisión sobre exigir o exonerar garantías atendiendo los riesgos "
-        "de intervenir cuarenta equipos institucionales?"
+        "**Pregunta:** ¿Cómo sustenta usted la decisión sobre exigir o exonerar garantías en función de los "
+        "riesgos concretos del contrato?"
     ),
     ("forma_pago_ejecucion", "financiero"): (
-        "**Observación:** Su borrador no articula las condiciones de pago contra entrega a satisfacción con el "
-        "tratamiento de la capacidad financiera mínima previsto en el artículo 2.2.1.2.1.5.2 numeral 2 del "
+        "**Observación:** Su borrador no articula las condiciones de desembolso contra entrega a satisfacción con "
+        "el tratamiento de la capacidad financiera mínima previsto en el artículo 2.2.1.2.1.5.2 numeral 2 del "
         "Decreto 1082 de 2015.\n"
-        "**Pregunta:** ¿Qué modalidad de desembolso pactará usted y cómo incide ello en la exigencia o exención "
-        "de capacidad financiera mínima?"
+        "**Pregunta:** ¿Qué modalidad de pago pactará usted y cómo incide ello en la exigencia o exención de "
+        "capacidad financiera mínima?"
     ),
     ("forma_pago_ejecucion", "tecnico"): (
-        "**Observación:** Su borrador no precisa un plazo exacto de ejecución que guarde coherencia operativa con "
-        "las dos jornadas semestrales de mantenimiento preventivo conforme al artículo 2.2.1.2.1.5.1 numeral 5 "
-        "del Decreto 1082 de 2015.\n"
-        "**Pregunta:** ¿Qué plazo exacto de ejecución en meses definirá usted para cubrir las dos jornadas "
-        "preventivas semestrales?"
+        "**Observación:** Su borrador no precisa un plazo concreto de ejecución en días o meses que guarde "
+        "coherencia operativa con la periodicidad de las actividades previstas conforme al artículo 2.2.1.2.1.5.1 "
+        "numeral 5 del Decreto 1082 de 2015.\n"
+        "**Pregunta:** ¿Qué plazo exacto de ejecución definirá usted para asegurar el cumplimiento completo del "
+        "alcance técnico?"
     ),
 }
 
@@ -322,11 +322,93 @@ def _clean_synthesis_output(raw: str, seccion_nombre: str = "") -> str:
 
     cleaned = "\n".join(lines).strip()
     cleaned = cleaned.replace("**", "")
+    # Eliminar marcadores de plantilla con corchetes si el modelo llegara a emitir alguno
+    cleaned = re.sub(r"\[(?:insertar|completar|indicar|definir|pendiente)[^\]]*\]", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
     # Normalizar montos monetarios con $ a COP sin signo $
     cleaned = re.sub(r"\bCOP\s*\$\s*", "COP ", cleaned)
     cleaned = re.sub(r"\$\s*(?=\d)", "COP ", cleaned)
     cleaned = re.sub(r"\bCOP\s+COP\b", "COP", cleaned)
     return cleaned.strip()
+
+
+def _parse_evaluation_response(raw_text: str) -> dict[str, Any]:
+    """Parsea la respuesta estructurada JSON de `EvaluateNode` con resguardo tolerante a formato."""
+    txt = (raw_text or "").strip()
+    if not txt:
+        return {
+            "aprobada": True,
+            "fallback_used": True,
+            "motivo_breve": "",
+            "criterio_incumplido": "ninguno",
+        }
+
+    # 1. Intentar extraer objeto JSON `{...}`
+    json_match = re.search(r"\{.*\}", txt, flags=re.DOTALL)
+    if json_match:
+        try:
+            data = json.loads(json_match.group(0))
+            veredicto_raw = str(data.get("veredicto", "")).strip().upper()
+            motivo = str(data.get("motivo_breve", "") or "").strip()
+            criterio = str(data.get("criterio_incumplido", "ninguno") or "ninguno").strip()
+            if "RECHAZAD" in veredicto_raw and "APROBAD" not in veredicto_raw:
+                return {
+                    "aprobada": False,
+                    "fallback_used": False,
+                    "motivo_breve": motivo,
+                    "criterio_incumplido": criterio if criterio != "ninguno" else "pertinencia_directa",
+                }
+            if "APROBAD" in veredicto_raw and "RECHAZAD" not in veredicto_raw:
+                return {
+                    "aprobada": True,
+                    "fallback_used": False,
+                    "motivo_breve": motivo,
+                    "criterio_incumplido": "ninguno",
+                }
+        except Exception:
+            pass
+
+    # 2. Resguardo por regex sobre campo `veredicto` o palabra explícita
+    ver_match = re.search(r'"?veredicto"?\s*[:=]\s*"?(APROBAD[OA]|RECHAZAD[OA])"?', txt, flags=re.IGNORECASE)
+    mot_match = re.search(r'"?motivo_breve"?\s*[:=]\s*"([^"]+)"', txt, flags=re.IGNORECASE)
+    crit_match = re.search(r'"?criterio_incumplido"?\s*[:=]\s*"([^"]+)"', txt, flags=re.IGNORECASE)
+    motivo_fb = mot_match.group(1).strip() if mot_match else ""
+    criterio_fb = crit_match.group(1).strip() if crit_match else "ninguno"
+
+    if ver_match:
+        v_up = ver_match.group(1).upper()
+        is_aprob = v_up.startswith("APROBAD")
+        return {
+            "aprobada": is_aprob,
+            "fallback_used": False,
+            "motivo_breve": motivo_fb,
+            "criterio_incumplido": "ninguno" if is_aprob else criterio_fb,
+        }
+
+    up = txt.upper()
+    has_aprobado = "APROBADO" in up or "APROBADA" in up
+    has_rechazado = "RECHAZADO" in up or "RECHAZADA" in up
+    if has_rechazado and not has_aprobado:
+        return {
+            "aprobada": False,
+            "fallback_used": False,
+            "motivo_breve": motivo_fb,
+            "criterio_incumplido": criterio_fb if criterio_fb != "ninguno" else "pertinencia_directa",
+        }
+    if has_aprobado and not has_rechazado:
+        return {
+            "aprobada": True,
+            "fallback_used": False,
+            "motivo_breve": motivo_fb,
+            "criterio_incumplido": "ninguno",
+        }
+
+    return {
+        "aprobada": True,
+        "fallback_used": True,
+        "motivo_breve": "",
+        "criterio_incumplido": "ninguno",
+    }
 
 
 def _invoke_llm_with_temp(llm: Any, prompt: str, temperature: float) -> str:
@@ -634,6 +716,7 @@ def committee_node(state: DialecticState) -> dict:
         caso_maestro_context=caso_maestro_context,
         defensas_previas=state.get("defensas_usuario", []),
         observaciones_previas=state.get("observaciones_auditor", []),
+        motivo_rechazo_previo=state.get("motivo_evaluacion", ""),
     )
 
     fallback_obs = FALLBACK_COMMITTEE_OBSERVATIONS.get(
@@ -718,6 +801,8 @@ def tutor_node(state: DialecticState) -> dict:
         contexto_normativo=state.get("contexto_normativo", ""),
         unspsc_context=unspsc_context,
         caso_maestro_context=caso_maestro_context,
+        motivo_rechazo_previo=state.get("motivo_evaluacion", ""),
+        modalidad=cfg.get("modalidad") or CASO_MAESTRO_TI["modalidad"],
     )
 
     try:
@@ -757,9 +842,13 @@ def evaluate_node(state: DialecticState) -> dict:
             "friccion_aprobada": False,
             "eval_fallback_used": False,
             "force_synthesis": force_synth,
+            "motivo_evaluacion": "",
+            "criterio_incumplido": "pertinencia_directa",
         }
 
+    cfg = state.get("config", {})
     seccion_ref = state.get("seccion_actual") or state.get("seccion_nombre", "justificacion")
+    seccion_label = state.get("seccion_nombre") or seccion_ref
     section_key = resolve_section_key(seccion_ref)
     caso_maestro_context = format_caso_maestro_for_section(section_key, include_solutions=True)
 
@@ -768,34 +857,37 @@ def evaluate_node(state: DialecticState) -> dict:
         defensa=defensas[-1],
         contexto_normativo=state.get("contexto_normativo", ""),
         caso_maestro_context=caso_maestro_context,
-        seccion=seccion_ref,
+        seccion=seccion_label,
+        modalidad=cfg.get("modalidad") or CASO_MAESTRO_TI["modalidad"],
+        objeto=cfg.get("objeto") or CASO_MAESTRO_TI["objeto"],
+        presupuesto_cdp=float(cfg.get("presupuesto") or CASO_MAESTRO_TI["cdp_maximo"]),
+        borrador_usuario=state.get("borrador_usuario", ""),
+        pregunta_auditor=observaciones[-1],
+        defensa_usuario=defensas[-1],
+        contexto_rag=state.get("contexto_normativo", ""),
     )
 
     try:
-        resultado = _invoke_llm_with_temp(llm, prompt, temperature=TEMP_EVAL_SYNTH).strip().upper()
-        has_aprobado = "APROBADO" in resultado
-        has_rechazado = "RECHAZADO" in resultado
+        raw_eval = _invoke_llm_with_temp(llm, prompt, temperature=TEMP_EVAL_SYNTH)
+        parsed = _parse_evaluation_response(raw_eval)
+        aprobada = bool(parsed["aprobada"])
+        fallback_used = bool(parsed["fallback_used"])
+        motivo_breve = str(parsed["motivo_breve"])
+        criterio_inc = str(parsed["criterio_incumplido"])
 
-        if has_aprobado and not has_rechazado:
-            aprobada = True
-            fallback_used = False
-        elif has_rechazado and not has_aprobado:
-            aprobada = False
-            fallback_used = False
-        else:
+        if fallback_used:
             logger.warning(
                 "EvaluateNode no pudo parsear respuesta del LLM ('%s'). "
                 "Activando fallback de aprobación (eval_fallback_used=True).",
-                resultado[:120],
+                raw_eval.strip()[:140],
             )
-            aprobada = True
-            fallback_used = True
 
         logger.info(
-            "Evaluación iteración %d/%d: %s (force_synthesis=%s, eval_fallback_used=%s)",
+            "Evaluación iteración %d/%d: %s (criterio=%s, force_synthesis=%s, eval_fallback_used=%s)",
             iteracion,
             max_iter,
             "APROBADA" if aprobada else "RECHAZADA",
+            criterio_inc,
             force_synth,
             fallback_used,
         )
@@ -803,6 +895,8 @@ def evaluate_node(state: DialecticState) -> dict:
             "friccion_aprobada": aprobada,
             "eval_fallback_used": fallback_used,
             "force_synthesis": force_synth,
+            "motivo_evaluacion": motivo_breve,
+            "criterio_incumplido": criterio_inc,
         }
     except Exception as e:
         logger.error("Error en evaluate: %s. Activando fallback (eval_fallback_used=True).", e)
@@ -810,18 +904,21 @@ def evaluate_node(state: DialecticState) -> dict:
             "friccion_aprobada": True,
             "eval_fallback_used": True,
             "force_synthesis": force_synth,
+            "motivo_evaluacion": "",
+            "criterio_incumplido": "ninguno",
             "errores": state.get("errores", []) + [f"Evaluate falló: {e}"],
         }
 
 
 # ---------------------------------------------------------------------------
-# Nodo 5: Synthesis (con regla estricta anti-fuga para Condición A y temp=0.1)
+# Nodo 5: Synthesis (pureza en Condición A + coherencia transversal + cero alucinaciones)
 # ---------------------------------------------------------------------------
 def synthesis_node(state: DialecticState) -> dict:
-    """Genera el texto final de la sección (aplicando regla estricta anti-fuga y partición normativa por sección)."""
+    """Genera el texto final de la sección manteniendo pureza en Condición A y coherencia transversal."""
     llm = _require_deps()
     condition = str(state.get("condition", "B") or "B").upper()
     cfg = state.get("config", {})
+    entidad = cfg.get("entidad") or CASO_MAESTRO_TI["entidad"]
     objeto = cfg.get("objeto") or CASO_MAESTRO_TI["objeto"]
     modalidad = cfg.get("modalidad") or CASO_MAESTRO_TI["modalidad"]
     presupuesto = float(cfg.get("presupuesto") or CASO_MAESTRO_TI["cdp_maximo"])
@@ -829,6 +926,7 @@ def synthesis_node(state: DialecticState) -> dict:
     seccion_nombre = state.get("seccion_nombre", "General")
     seccion_ref = state.get("seccion_actual") or seccion_nombre
     section_key = resolve_section_key(seccion_ref)
+    secciones_previas = state.get("secciones_completadas") or {}
 
     if condition == "A":
         prompt = _prompts_module.get_synthesis_prompt(
@@ -841,6 +939,8 @@ def synthesis_node(state: DialecticState) -> dict:
             modalidad=modalidad,
             presupuesto=presupuesto,
             seccion_key=section_key,
+            entidad=entidad,
+            secciones_previas=secciones_previas,
         )
     else:
         defensas = state.get("defensas_usuario", [])
@@ -861,6 +961,8 @@ def synthesis_node(state: DialecticState) -> dict:
             modalidad=modalidad,
             presupuesto=presupuesto,
             seccion_key=section_key,
+            entidad=entidad,
+            secciones_previas=secciones_previas,
         )
 
     try:

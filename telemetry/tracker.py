@@ -93,13 +93,17 @@ def compute_mtld(text_or_tokens: str | list[str], threshold: float = 0.72) -> fl
     return round((forward_mtld + backward_mtld) / 2.0, 2)
 
 
-def compute_lexical_metrics(texto: str, threshold: float = 0.72) -> dict[str, int | float]:
-    """Calcula `token_count`, `ttr` y `mtld` (más alias legacy) para cualquier texto del usuario."""
+def compute_lexical_metrics(
+    texto: str,
+    threshold: float = 0.72,
+    min_mtld_tokens: int = 50,
+) -> dict[str, int | float | None]:
+    """Calcula `token_count`, `ttr` y `mtld` (`None` si `token_count < 50`, ya que MTLD no es estable < 50 tokens)."""
     tokens = tokenize_words(texto)
     token_count = len(tokens)
     unique_tokens = len(set(tokens))
     ttr = round(unique_tokens / token_count, 4) if token_count > 0 else 0.0
-    mtld = compute_mtld(tokens, threshold=threshold)
+    mtld: float | None = compute_mtld(tokens, threshold=threshold) if token_count >= min_mtld_tokens else None
     return {
         "token_count": token_count,
         "ttr": ttr,
@@ -386,9 +390,10 @@ class TelemetryTracker:
             return {}
 
         metrics = compute_lexical_metrics(texto)
-        token_count = int(metrics["token_count"])
-        ttr = float(metrics["ttr"])
-        mtld = float(metrics["mtld"])
+        token_count = int(metrics["token_count"] or 0)
+        ttr = float(metrics["ttr"] or 0.0)
+        mtld_raw = metrics["mtld"]
+        mtld: float | None = float(mtld_raw) if mtld_raw is not None else None
         now_iso = self._now()
 
         tipo_palabras = f"palabras_{fase}"
@@ -400,6 +405,7 @@ class TelemetryTracker:
             tipo_evento=tipo_palabras,
             timestamp=now_iso,
             valor_numerico=float(token_count),
+            valor_texto=texto,
             condition=cond,
             token_count=token_count,
             ttr=ttr,
@@ -472,6 +478,8 @@ class TelemetryTracker:
             total_user_tokens=int(agg["total_user_tokens"]),
             eval_fallback_used=fb_int,
         )
+
+    record_evaluation_result = record_evaluation
 
     def record_section_complete(
         self,

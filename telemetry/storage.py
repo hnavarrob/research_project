@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import sqlite3
 from datetime import datetime
@@ -26,6 +27,54 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 DEFAULT_DB_PATH = Path(__file__).resolve().parent.parent / "telemetry.db"
+MTLD_MIN_TOKENS = 50
+_STORAGE_WORD_RE = re.compile(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ0-9]+", re.UNICODE)
+
+
+def _tokenize_for_mtld(texto: str) -> list[str]:
+    if not texto or not texto.strip():
+        return []
+    tokens = [m.group(0).lower() for m in _STORAGE_WORD_RE.finditer(texto)]
+    if not tokens:
+        tokens = [w.lower() for w in texto.split() if w.strip()]
+    return tokens
+
+
+def _mtld_pass(tokens: list[str], threshold: float = 0.72) -> float:
+    n = len(tokens)
+    if n == 0:
+        return 0.0
+    factors = 0.0
+    types: set[str] = set()
+    count = 0
+    for tok in tokens:
+        count += 1
+        types.add(tok)
+        if (len(types) / count) <= threshold:
+            factors += 1.0
+            types = set()
+            count = 0
+    if count > 0:
+        curr_ttr = len(types) / count
+        if curr_ttr < 1.0:
+            factors += (1.0 - curr_ttr) / (1.0 - threshold)
+    if factors <= 1e-9:
+        return float(n)
+    return float(n) / factors
+
+
+def compute_bidirectional_mtld_min50(
+    texto: str,
+    threshold: float = 0.72,
+    min_tokens: int = MTLD_MIN_TOKENS,
+) -> float | None:
+    """Calcula MTLD bidireccional (0.72) solo si `len(tokens) >= min_tokens` (50); de lo contrario retorna `None`."""
+    tokens = _tokenize_for_mtld(texto)
+    if len(tokens) < min_tokens:
+        return None
+    fwd = _mtld_pass(tokens, threshold=threshold)
+    bwd = _mtld_pass(list(reversed(tokens)), threshold=threshold)
+    return round((fwd + bwd) / 2.0, 2)
 
 
 class _ResilientConnection:
@@ -486,6 +535,17 @@ class TelemetryDB:
     ) -> None:
         conn = self._get_conn()
         fb_int = int(bool(eval_fallback_used)) if eval_fallback_used is not None else 0
+        # Regla metodológica MTLD: guardar NULL en SQLite cuando token_count < 50
+        eff_mtld = (
+            None
+            if (token_count is not None and int(token_count) < MTLD_MIN_TOKENS)
+            else mtld
+        )
+        eff_val_num = (
+            None
+            if (tipo_evento == "diversidad_mtld" and eff_mtld is None)
+            else valor_numerico
+        )
         conn.execute(
             """INSERT INTO events
                (session_id, seccion, fase, agente, tipo_evento, timestamp,
@@ -500,7 +560,7 @@ class TelemetryDB:
                 agente,
                 tipo_evento,
                 timestamp,
-                valor_numerico,
+                eff_val_num,
                 valor_texto,
                 condition,
                 draft_writing_time_s,
@@ -509,7 +569,7 @@ class TelemetryDB:
                 token_count,
                 total_user_tokens,
                 ttr,
-                mtld,
+                eff_mtld,
                 fb_int,
             ),
         )
@@ -745,9 +805,13 @@ class TelemetryDB:
         return [dict(r) for r in rows]
 
     def get_writing_time_comparison_by_condition(self) -> list[dict]:
-        """Retorna promedios por condición experimental (A vs B) SIN sesgo de fan-out,
-        separando las agregaciones a nivel de `sessions` y las agregaciones a nivel de `events`
-        en dos subconsultas independientes unidas por `condition`.
+        """Retorna promedios por condición experimental (A vs B) SIN sesgo de fan-out y con métricas léxicas
+        metodológicamente desagregadas:
+          - `avg_draft_ttr`: TTR promedio exclusivamente sobre `palabras_borrador`.
+          - `avg_draft_mtld`: MTLD (0.72) promedio exclusivamente sobre borradores con `token_count >= 50`.
+          - `avg_defense_ttr`: TTR promedio exclusivamente sobre `palabras_defensa` (`None` en Condición A).
+          - `avg_session_consolidated_mtld`: MTLD (0.72) calculado por sesión sobre la concatenación cronológica
+            de todos los borradores y defensas del participante (`N >= 50`) y promediado por condición.
         """
         conn = self._get_conn()
         rows = conn.execute(
@@ -764,8 +828,18 @@ class TelemetryDB:
             e_agg AS (
                 SELECT
                     COALESCE(s.condition, e.condition, 'Sin condición') AS condition,
-                    ROUND(AVG(CASE WHEN e.tipo_evento IN ('palabras_borrador', 'palabras_defensa') THEN e.ttr END), 4) AS avg_ttr,
-                    ROUND(AVG(CASE WHEN e.tipo_evento IN ('palabras_borrador', 'palabras_defensa') THEN e.mtld END), 2) AS avg_mtld,
+                    ROUND(AVG(CASE WHEN e.tipo_evento = 'palabras_borrador' THEN e.ttr END), 4) AS avg_draft_ttr,
+                    ROUND(
+                        AVG(
+                            CASE
+                                WHEN e.tipo_evento = 'palabras_borrador'
+                                 AND COALESCE(e.token_count, CAST(e.valor_numerico AS INTEGER), 0) >= 50
+                                THEN e.mtld
+                            END
+                        ),
+                        2
+                    ) AS avg_draft_mtld,
+                    ROUND(AVG(CASE WHEN e.tipo_evento = 'palabras_defensa' THEN e.ttr END), 4) AS avg_defense_ttr,
                     SUM(CASE WHEN e.tipo_evento = 'evaluacion_resultado' AND COALESCE(e.eval_fallback_used, 0) = 1 THEN 1 ELSE 0 END) AS total_eval_fallbacks,
                     SUM(CASE WHEN e.tipo_evento = 'tutor_activado' THEN 1 ELSE 0 END) AS total_tutor_activations
                 FROM events e
@@ -777,8 +851,9 @@ class TelemetryDB:
                 s_agg.sesiones,
                 s_agg.avg_session_active_writing_time_s,
                 s_agg.avg_session_user_tokens,
-                e_agg.avg_ttr,
-                e_agg.avg_mtld,
+                e_agg.avg_draft_ttr,
+                e_agg.avg_draft_mtld,
+                e_agg.avg_defense_ttr,
                 COALESCE(e_agg.total_eval_fallbacks, 0) AS total_eval_fallbacks,
                 COALESCE(e_agg.total_tutor_activations, 0) AS total_tutor_activations
             FROM s_agg
@@ -786,12 +861,49 @@ class TelemetryDB:
             ORDER BY s_agg.condition
             """
         ).fetchall()
-        return [dict(r) for r in rows]
+
+        # Calcular `MTLD Consolidado Sesión (0.72)` concatenando en orden cronológico todo el texto del participante
+        session_cond_rows = conn.execute(
+            "SELECT id AS session_id, COALESCE(condition, 'Sin condición') AS condition FROM sessions"
+        ).fetchall()
+        sid_to_cond = {r["session_id"]: r["condition"] for r in session_cond_rows}
+
+        text_rows = conn.execute(
+            """
+            SELECT session_id, valor_texto
+            FROM events
+            WHERE tipo_evento IN ('palabras_borrador', 'palabras_defensa')
+              AND valor_texto IS NOT NULL
+              AND TRIM(valor_texto) != ''
+            ORDER BY timestamp ASC, id ASC
+            """
+        ).fetchall()
+        texts_by_session: dict[str, list[str]] = {}
+        for tr in text_rows:
+            texts_by_session.setdefault(tr["session_id"], []).append(str(tr["valor_texto"]).strip())
+
+        cond_consolidated_mtlds: dict[str, list[float]] = {}
+        for sid, cond in sid_to_cond.items():
+            joined_txt = " ".join(texts_by_session.get(sid, []))
+            mtld_sess = compute_bidirectional_mtld_min50(joined_txt, threshold=0.72, min_tokens=MTLD_MIN_TOKENS)
+            if mtld_sess is not None:
+                cond_consolidated_mtlds.setdefault(cond, []).append(mtld_sess)
+
+        result: list[dict] = []
+        for r in rows:
+            d = dict(r)
+            cond = d["condition"]
+            sess_mtlds = cond_consolidated_mtlds.get(cond, [])
+            cons_mtld = round(sum(sess_mtlds) / len(sess_mtlds), 2) if sess_mtlds else None
+            d["avg_session_consolidated_mtld"] = cons_mtld
+            # Alias de compatibilidad limpia (sin mezclar tipos de texto)
+            d["avg_ttr"] = d["avg_draft_ttr"]
+            d["avg_mtld"] = cons_mtld if cons_mtld is not None else d["avg_draft_mtld"]
+            result.append(d)
+        return result
 
     def get_section_level_metrics(self) -> list[dict]:
-        """Retorna métricas agregadas por sesión y sección (`draft_writing_time_s`,
-        `total_active_writing_time_s`, `total_user_tokens`, `mtld` promedio).
-        """
+        """Retorna métricas agregadas por sesión y sección desagregando borradores y defensas."""
         conn = self._get_conn()
         rows = conn.execute(
             """
@@ -808,8 +920,9 @@ class TelemetryDB:
                     2
                 ) AS total_active_writing_time_s,
                 SUM(CASE WHEN e.tipo_evento IN ('palabras_borrador', 'palabras_defensa') THEN COALESCE(e.token_count, CAST(e.valor_numerico AS INTEGER), 0) ELSE 0 END) AS total_user_tokens,
-                ROUND(AVG(CASE WHEN e.tipo_evento IN ('palabras_borrador', 'palabras_defensa') THEN e.ttr END), 4) AS avg_ttr,
-                ROUND(AVG(CASE WHEN e.tipo_evento IN ('palabras_borrador', 'palabras_defensa') THEN e.mtld END), 2) AS avg_mtld,
+                ROUND(AVG(CASE WHEN e.tipo_evento = 'palabras_borrador' THEN e.ttr END), 4) AS draft_ttr,
+                ROUND(AVG(CASE WHEN e.tipo_evento = 'palabras_borrador' AND COALESCE(e.token_count, 0) >= 50 THEN e.mtld END), 2) AS draft_mtld_min50,
+                ROUND(AVG(CASE WHEN e.tipo_evento = 'palabras_defensa' THEN e.ttr END), 4) AS defense_ttr,
                 SUM(CASE WHEN e.tipo_evento = 'evaluacion_resultado' AND COALESCE(e.eval_fallback_used, 0) = 1 THEN 1 ELSE 0 END) AS eval_fallback_used
             FROM events e
             LEFT JOIN sessions s ON e.session_id = s.id

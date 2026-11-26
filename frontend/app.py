@@ -104,6 +104,7 @@ EXPERIENCIA_LIST = [
 ]
 
 MIN_DRAFT_WORDS = 10
+MIN_DEFENSE_WORDS = 12
 
 # ---------------------------------------------------------------------------
 # Configuración de página
@@ -354,6 +355,9 @@ def _init_session() -> None:
         "fuentes": [],
         "iteracion": 0,
         "max_iteraciones": 3,
+        "auditor_idx": 0,
+        "rechazos_seccion": 0,
+        "ultimo_motivo_rechazo": "",
         "agente_actual": SECCIONES_FRICCION[0].agentes_friccion[0] if SECCIONES_FRICCION else "juridico",
         "last_committee_agent": SECCIONES_FRICCION[0].agentes_friccion[0] if SECCIONES_FRICCION else "juridico",
         "tutor_activado": False,
@@ -364,6 +368,10 @@ def _init_session() -> None:
         "draft_timer_started_for_section": None,
         "draft_start_ts": None,
         "friction_start_ts": None,
+        "question_shown_at": None,
+        "is_evaluating_defense": False,
+        "pending_defense_submission": None,
+        "defense_warning_msg": "",
         "tlx_submitted": False,
     }
     for key, value in defaults.items():
@@ -391,11 +399,18 @@ def _reset_section_state() -> None:
     st.session_state.contexto_normativo = ""
     st.session_state.fuentes = []
     st.session_state.iteracion = 0
+    st.session_state.auditor_idx = 0
+    st.session_state.rechazos_seccion = 0
+    st.session_state.ultimo_motivo_rechazo = ""
     st.session_state.tutor_activado = False
     st.session_state.eval_fallback_used = False
     st.session_state.draft_timer_started_for_section = None
     st.session_state.draft_start_ts = None
     st.session_state.friction_start_ts = None
+    st.session_state.question_shown_at = None
+    st.session_state.is_evaluating_defense = False
+    st.session_state.pending_defense_submission = None
+    st.session_state.defense_warning_msg = ""
     st.session_state.step = "ideacion"
 
 
@@ -419,11 +434,13 @@ def _build_graph_state() -> dict:
         "contexto_normativo": st.session_state.contexto_normativo,
         "fuentes": st.session_state.fuentes,
         "agente_actual": st.session_state.agente_actual,
-        "observaciones_auditor": st.session_state.observaciones,
-        "defensas_usuario": st.session_state.defensas,
+        "observaciones_auditor": list(st.session_state.observaciones),
+        "defensas_usuario": list(st.session_state.defensas),
         "iteracion_actual": st.session_state.iteracion,
         "max_iteraciones": st.session_state.max_iteraciones,
         "tutor_activado": st.session_state.tutor_activado,
+        "motivo_evaluacion": st.session_state.get("ultimo_motivo_rechazo", ""),
+        "secciones_completadas": dict(st.session_state.get("secciones_completadas", {})),
     }
 
 
@@ -783,9 +800,16 @@ if st.session_state.step == "setup":
 
             st.session_state.step = "ideacion"
             st.session_state.seccion_index = 0
+            st.session_state.auditor_idx = 0
+            st.session_state.rechazos_seccion = 0
+            st.session_state.ultimo_motivo_rechazo = ""
             st.session_state.draft_timer_started_for_section = None
             st.session_state.draft_start_ts = None
             st.session_state.friction_start_ts = None
+            st.session_state.question_shown_at = None
+            st.session_state.is_evaluating_defense = False
+            st.session_state.pending_defense_submission = None
+            st.session_state.defense_warning_msg = ""
 
             sid = tracker.start_session(
                 modalidad=CASO_MAESTRO_TI["modalidad"],
@@ -964,8 +988,13 @@ else:
                                 st.session_state.observaciones = state["observaciones_auditor"]
                                 st.session_state.contexto_normativo = state.get("contexto_normativo", "")
                                 st.session_state.fuentes = state.get("fuentes", [])
+                                st.session_state["auditor_idx"] = 0
+                                st.session_state["rechazos_seccion"] = 0
+                                st.session_state["ultimo_motivo_rechazo"] = ""
                                 st.session_state["last_committee_agent"] = st.session_state.agente_actual
-                                st.session_state["friction_start_ts"] = time.time()
+                                now_q = time.time()
+                                st.session_state["question_shown_at"] = now_q
+                                st.session_state["friction_start_ts"] = now_q
 
                                 tracker.start_friction_timer()
                             except Exception as e:
@@ -979,8 +1008,10 @@ else:
         # FASE B: FRICCIÓN CON EL COMITÉ EVALUADOR (SOLO CONDICIÓN B)
         # -------------------------------------------------------------------
         elif st.session_state.step == "friccion":
-            if st.session_state.get("friction_start_ts") is None:
-                st.session_state["friction_start_ts"] = time.time()
+            if st.session_state.get("question_shown_at") is None:
+                now_q = time.time()
+                st.session_state["question_shown_at"] = now_q
+                st.session_state["friction_start_ts"] = now_q
 
             iteracion = st.session_state.iteracion + 1
             max_iter = st.session_state.max_iteraciones
@@ -1002,6 +1033,11 @@ else:
                         st.markdown("**Extracto normativo:**")
                         st.caption(st.session_state.contexto_normativo[:2500])
 
+            if st.session_state.get("ultimo_motivo_rechazo"):
+                st.caption(
+                    f"ℹ️ **Punto pendiente de la ronda anterior:** {st.session_state['ultimo_motivo_rechazo']}"
+                )
+
             agente = st.session_state.agente_actual
             icon = AGENT_ICONS.get(agente, "🏛️")
             name = AGENT_NAMES.get(agente, agente.title())
@@ -1016,135 +1052,195 @@ else:
                 st.markdown(f"**Observación del {name}:**")
                 st.warning(st.session_state.pregunta_adversario)
 
+            defensa_widget_key = f"defensa_input_{seccion_actual.id}_{st.session_state.iteracion}"
+            is_locked = bool(st.session_state.get("is_evaluating_defense", False))
+
             defensa = st.text_area(
-                "Escriba su respuesta o justificación para subsanar la observación:",
+                f"Escriba su respuesta o justificación para subsanar la observación (mínimo {MIN_DEFENSE_WORDS} palabras):",
                 height=160,
-                key=f"defensa_input_{seccion_actual.id}_{st.session_state.iteracion}",
-                placeholder="Argumente cómo resuelve el vacío técnico, financiero o jurídico señalado...",
+                key=defensa_widget_key,
+                disabled=is_locked,
+                placeholder="Argumente de manera concreta y fundamentada cómo resuelve el vacío señalado...",
             )
 
-            if st.button("Enviar Respuesta al Comité Evaluador →", type="primary", use_container_width=True):
-                if not defensa.strip():
-                    st.warning("⚠️ Por favor escriba una respuesta a la observación antes de continuar.")
-                else:
-                    st.session_state.defensas.append(defensa)
-                    st.session_state.iteracion += 1
+            def_word_count = len(tokenize_words(defensa))
+            st.caption(
+                f"Palabras escritas en su respuesta: **{def_word_count}** "
+                f"(mínimo requerido: {MIN_DEFENSE_WORDS} palabras)."
+            )
 
-                    sid = st.session_state.get("telemetry_session_id")
-                    cond = st.session_state.get("condition")
-                    friction_ts = st.session_state.get("friction_start_ts")
-                    elapsed_dwell = (
-                        max(0.0, time.time() - float(friction_ts))
-                        if friction_ts is not None
-                        else None
+            if st.session_state.get("defense_warning_msg"):
+                st.warning(st.session_state["defense_warning_msg"])
+
+            def _on_submit_defense_click(widget_key: str) -> None:
+                if st.session_state.get("is_evaluating_defense", False):
+                    return
+                raw_def = (st.session_state.get(widget_key) or "").strip()
+                wc = len(tokenize_words(raw_def))
+                if wc < MIN_DEFENSE_WORDS:
+                    st.session_state["defense_warning_msg"] = (
+                        f"⚠️ Por favor fundamente su respuesta con al menos **{MIN_DEFENSE_WORDS} palabras** "
+                        f"antes de enviarla al Comité Evaluador (actualmente tiene {wc})."
                     )
-                    eval_agent_label = "tutor_followup" if agente == "tutor" else agente
+                    return
+                q_ts = st.session_state.get("question_shown_at") or st.session_state.get("friction_start_ts")
+                elapsed = max(0.0, time.time() - float(q_ts)) if q_ts is not None else 0.0
+                st.session_state["defense_warning_msg"] = ""
+                st.session_state["is_evaluating_defense"] = True
+                st.session_state["pending_defense_submission"] = {
+                    "defensa": raw_def,
+                    "elapsed_dwell": elapsed,
+                    "agente_evaluado": st.session_state.get("agente_actual", "juridico"),
+                }
 
-                    tracker.record_dwell_time(
-                        seccion=seccion_actual.id,
-                        agente=eval_agent_label,
-                        elapsed_override_s=elapsed_dwell,
-                        session_id=sid,
-                        condition=cond,
-                    )
-                    st.session_state["friction_start_ts"] = None
-                    tracker.record_text_metrics(
-                        seccion=seccion_actual.id,
-                        fase="defensa",
-                        texto=defensa,
-                        agente=eval_agent_label,
-                        session_id=sid,
-                        condition=cond,
-                    )
+            st.button(
+                "Evaluando respuesta en curso..." if is_locked else "Enviar Respuesta al Comité Evaluador →",
+                type="primary",
+                use_container_width=True,
+                disabled=is_locked,
+                on_click=_on_submit_defense_click,
+                args=(defensa_widget_key,),
+            )
 
-                    with st.spinner("Evaluando su respuesta..."):
-                        try:
-                            state = _build_graph_state()
-                            eval_result = evaluate_node(state)
-                            aprobada = bool(eval_result.get("friccion_aprobada", False))
-                            force_synth = bool(eval_result.get("force_synthesis", False))
-                            fallback_used = bool(eval_result.get("eval_fallback_used", False))
-                            st.session_state["eval_fallback_used"] = fallback_used
+            if st.session_state.get("is_evaluating_defense") and st.session_state.get("pending_defense_submission"):
+                payload = st.session_state["pending_defense_submission"]
+                defensa_enviada = str(payload["defensa"])
+                elapsed_dwell = float(payload["elapsed_dwell"])
+                agente_eval = str(payload["agente_evaluado"])
+                eval_agent_label = "tutor_followup" if agente_eval == "tutor" else agente_eval
+                sid = st.session_state.get("telemetry_session_id")
+                cond = st.session_state.get("condition")
 
-                            estado_mental = st.session_state.estado_mental
-                            estado_mental.registrar_iteracion(
-                                aprobada=aprobada,
-                                agente=eval_agent_label,
-                                observacion=st.session_state.pregunta_adversario,
-                                seccion=seccion_actual.id,
-                            )
-                            tracker.record_evaluation(
-                                seccion=seccion_actual.id,
-                                agente=eval_agent_label,
-                                aprobada=aprobada,
-                                eval_fallback_used=fallback_used,
+                with st.spinner("Evaluando su respuesta con la rúbrica del Comité..."):
+                    try:
+                        # 1. Ejecutar evaluate_node sobre copia temporal sin mutar aún estado ni SQLite
+                        eval_state = _build_graph_state()
+                        eval_state["defensas_usuario"] = list(st.session_state.defensas) + [defensa_enviada]
+                        eval_state["iteracion_actual"] = st.session_state.iteracion + 1
+                        eval_result = evaluate_node(eval_state)
+
+                        aprobada = bool(eval_result.get("friccion_aprobada", False))
+                        force_synth = bool(eval_result.get("force_synthesis", False))
+                        fallback_used = bool(eval_result.get("eval_fallback_used", False))
+                        motivo_breve = str(eval_result.get("motivo_evaluacion", "") or "")
+
+                        # 2. Bloque atómico de actualización de estado y persistencia SQLite tras recibir veredicto válido
+                        st.session_state.defensas.append(defensa_enviada)
+                        st.session_state.iteracion += 1
+                        iter_actual = st.session_state.iteracion
+                        st.session_state["eval_fallback_used"] = fallback_used
+
+                        if not aprobada:
+                            st.session_state.rechazos_seccion = int(st.session_state.get("rechazos_seccion", 0)) + 1
+                            st.session_state["ultimo_motivo_rechazo"] = motivo_breve
+                        else:
+                            st.session_state["ultimo_motivo_rechazo"] = ""
+
+                        tracker.record_dwell_time(
+                            seccion=seccion_actual.id,
+                            agente=eval_agent_label,
+                            elapsed_override_s=elapsed_dwell,
+                            session_id=sid,
+                            condition=cond,
+                        )
+                        tracker.record_text_metrics(
+                            seccion=seccion_actual.id,
+                            fase="defensa",
+                            texto=defensa_enviada,
+                            agente=eval_agent_label,
+                            session_id=sid,
+                            condition=cond,
+                        )
+                        estado_mental = st.session_state.estado_mental
+                        estado_mental.registrar_iteracion(
+                            aprobada=aprobada,
+                            agente=eval_agent_label,
+                            observacion=st.session_state.pregunta_adversario,
+                            seccion=seccion_actual.id,
+                        )
+                        tracker.record_evaluation_result(
+                            seccion=seccion_actual.id,
+                            agente=eval_agent_label,
+                            aprobada=aprobada,
+                            eval_fallback_used=fallback_used,
+                            session_id=sid,
+                            condition=cond,
+                        )
+
+                        # 3. Enrutamiento posterior a la evaluación (Ec. 1a - 1c)
+                        if aprobada or force_synth or iter_actual >= max_iter:
+                            estado_mental.finalizar(seccion_actual.id)
+                            st.session_state.step = "sintesis"
+
+                            with st.spinner("Consolidando redacción formal de la sección..."):
+                                synth_state = _build_graph_state()
+                                synth_result = synthesis_node(synth_state)
+                                st.session_state.texto_final = synth_result["texto_final"]
+
+                            tracker.record_section_complete(
+                                seccion_actual.id,
                                 session_id=sid,
                                 condition=cond,
                             )
-
-                            if aprobada or force_synth:
-                                estado_mental.finalizar(seccion_actual.id)
-                                st.session_state.step = "sintesis"
-
-                                with st.spinner("Consolidando redacción formal de la sección..."):
-                                    synth_result = synthesis_node(state)
-                                    st.session_state.texto_final = synth_result["texto_final"]
-
-                                tracker.record_section_complete(
+                        else:
+                            # evaluacion_resultado == 'rechazada' e iter_actual < max_iter
+                            rechazos_acum = int(st.session_state.get("rechazos_seccion", 0))
+                            if (
+                                (rechazos_acum >= 2 or should_activate_tutor(iter_actual, max_iter))
+                                and not st.session_state.tutor_activado
+                            ):
+                                next_state = _build_graph_state()
+                                tutor_result = tutor_node(next_state)
+                                st.session_state.pregunta_adversario = tutor_result[
+                                    "observaciones_auditor"
+                                ][-1]
+                                st.session_state.observaciones = tutor_result[
+                                    "observaciones_auditor"
+                                ]
+                                st.session_state.agente_actual = "tutor"
+                                st.session_state.tutor_activado = True
+                                estado_mental.registrar_tutor(seccion_actual.id)
+                                tracker.record_tutor_activated(
                                     seccion_actual.id,
                                     session_id=sid,
                                     condition=cond,
                                 )
                             else:
-                                iter_actual = st.session_state.iteracion
-                                if (
-                                    should_activate_tutor(iter_actual, max_iter)
-                                    and not st.session_state.tutor_activado
-                                ):
-                                    tutor_result = tutor_node(state)
-                                    st.session_state.pregunta_adversario = tutor_result[
-                                        "observaciones_auditor"
-                                    ][-1]
-                                    st.session_state.observaciones = tutor_result[
-                                        "observaciones_auditor"
-                                    ]
-                                    st.session_state.agente_actual = "tutor"
-                                    st.session_state.tutor_activado = True
-                                    estado_mental.registrar_tutor(seccion_actual.id)
-                                    tracker.record_tutor_activated(
-                                        seccion_actual.id,
-                                        session_id=sid,
-                                        condition=cond,
-                                    )
-                                else:
-                                    agentes_seccion = seccion_actual.agentes_friccion
-                                    next_agent = get_next_agent(iter_actual, agentes_seccion)
-                                    st.session_state.agente_actual = next_agent
-                                    st.session_state["last_committee_agent"] = next_agent
-                                    state["agente_actual"] = next_agent
+                                auditores_seccion = seccion_actual.agentes_friccion or ["juridico"]
+                                next_idx = (int(st.session_state.get("auditor_idx", 0)) + 1) % len(auditores_seccion)
+                                next_agent = auditores_seccion[next_idx]
+                                st.session_state["auditor_idx"] = next_idx
+                                st.session_state.agente_actual = next_agent
+                                st.session_state["last_committee_agent"] = next_agent
 
-                                    state.update(retrieval_node(state))
-                                    st.session_state.contexto_normativo = state.get(
-                                        "contexto_normativo", ""
-                                    )
-                                    st.session_state.fuentes = state.get("fuentes", [])
+                                next_state = _build_graph_state()
+                                next_state.update(retrieval_node(next_state))
+                                st.session_state.contexto_normativo = next_state.get(
+                                    "contexto_normativo", ""
+                                )
+                                st.session_state.fuentes = next_state.get("fuentes", [])
 
-                                    adv_result = committee_node(state)
-                                    st.session_state.pregunta_adversario = adv_result[
-                                        "observaciones_auditor"
-                                    ][-1]
-                                    st.session_state.observaciones = adv_result[
-                                        "observaciones_auditor"
-                                    ]
+                                adv_result = committee_node(next_state)
+                                st.session_state.pregunta_adversario = adv_result[
+                                    "observaciones_auditor"
+                                ][-1]
+                                st.session_state.observaciones = adv_result[
+                                    "observaciones_auditor"
+                                ]
 
-                                st.session_state["friction_start_ts"] = time.time()
-                                tracker.start_friction_timer()
+                            now_next = time.time()
+                            st.session_state["question_shown_at"] = now_next
+                            st.session_state["friction_start_ts"] = now_next
+                            tracker.start_friction_timer()
 
-                        except Exception as e:
-                            logger.error("Error en evaluación/consolidación: %s", e)
-                            st.error(f"Error al procesar: {e}")
+                    except Exception as e:
+                        logger.error("Error en evaluación/consolidación: %s", e)
+                        st.error(f"Error al procesar: {e}")
+                    finally:
+                        st.session_state["is_evaluating_defense"] = False
+                        st.session_state["pending_defense_submission"] = None
 
-                    st.rerun()
+                st.rerun()
 
         # -------------------------------------------------------------------
         # FASE C: SÍNTESIS DE LA SECCIÓN Y AVANCE A LA SIGUIENTE

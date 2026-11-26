@@ -119,8 +119,20 @@ if ab_comp:
                 "N Sesiones": r["sesiones"],
                 "Tiempo Activo Total Promedio (s)": r["avg_session_active_writing_time_s"] or 0.0,
                 "Total Tokens Usuario Promedio": r["avg_session_user_tokens"] or 0.0,
-                "TTR Promedio": r["avg_ttr"] or 0.0,
-                "MTLD Promedio (0.72)": r["avg_mtld"] or 0.0,
+                "TTR Borradores Promedio": (
+                    r["avg_draft_ttr"] if r.get("avg_draft_ttr") is not None else "N/A"
+                ),
+                "MTLD Borradores Promedio (N>=50)": (
+                    r["avg_draft_mtld"] if r.get("avg_draft_mtld") is not None else "N/A"
+                ),
+                "TTR Defensas Promedio": (
+                    r["avg_defense_ttr"] if r.get("avg_defense_ttr") is not None else "N/A"
+                ),
+                "MTLD Consolidado Sesión (0.72)": (
+                    r["avg_session_consolidated_mtld"]
+                    if r.get("avg_session_consolidated_mtld") is not None
+                    else "N/A"
+                ),
                 "Activaciones Tutor (H4)": r.get("total_tutor_activations") or 0,
                 "Fallbacks Evaluador (eval_fallback_used)": r["total_eval_fallbacks"] or 0,
             }
@@ -128,6 +140,13 @@ if ab_comp:
         ]
     )
     st.dataframe(df_ab, use_container_width=True, hide_index=True)
+    st.download_button(
+        label="📥 Descargar comparacion.csv (Métricas Desagregadas A vs. B)",
+        data=df_ab.to_csv(index=False).encode("utf-8"),
+        file_name="comparacion.csv",
+        mime="text/csv",
+        key="dl_comparacion_ab",
+    )
 else:
     st.info("Sin sesiones registradas para comparar Condición A vs. Condición B.")
 
