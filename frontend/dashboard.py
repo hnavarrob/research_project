@@ -54,7 +54,8 @@ def get_db():
 
 db = get_db()
 if (
-    not hasattr(db, "get_writing_time_comparison_by_condition")
+    db.__class__ is not TelemetryDB
+    or not hasattr(db, "get_writing_time_comparison_by_condition")
     or not hasattr(db, "get_tutor_activation_stats")
     or not hasattr(db, "archive_and_reset_db")
     or not hasattr(db, "_reconnect")

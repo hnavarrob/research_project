@@ -298,35 +298,32 @@ def _format_prior_rounds_block(
         return ""
 
     lines = [
-        "\n[RONDAS PREVIAS EN ESTA MISMA SECCIÓN — NO REPETIR PUNTOS YA SUBSANADOS]:"
+        "\n[HISTORIAL DE RONDAS PREVIAS EN ESTA SECCIÓN — PROHIBIDO REPETIR LA MISMA OBSERVACIÓN O PREGUNTA]:"
     ]
     n_pairs = max(len(obs_list), len(def_list))
     for i in range(n_pairs):
         if i < len(obs_list):
-            lines.append(f"- Observación previa {i + 1}: {obs_list[i]}")
+            lines.append(f"- Intervención previa {i + 1} (otro auditor): {obs_list[i]}")
         if i < len(def_list):
-            lines.append(f"- Respuesta ya aportada por el participante {i + 1}: \"{def_list[i]}\"")
+            lines.append(f"- Respuesta previa {i + 1}: \"{def_list[i]}\"")
     if motivo_rechazo_previo and motivo_rechazo_previo.strip():
-        lines.append(f"- Dictamen del evaluador sobre la última defensa: {motivo_rechazo_previo.strip()}")
+        lines.append(f"- Dictamen previo: {motivo_rechazo_previo.strip()}")
     lines.append(
-        "Continuidad: Revisa el [BORRADOR DEL PARTICIPANTE] junto con las respuestas anteriores. "
-        "Desde tu especialidad distinta, interroga sobre el vacío crítico que aún permanezca sin sustentar "
-        "dentro del alcance exclusivo de esta sección.\n"
+        "REGLA DE ROTACIÓN DE ESPECIALIDAD: Otro miembro del Comité ya formuló la intervención anterior. "
+        "Está TERMINANTEMENTE PROHIBIDO copiar, repetir o volver a preguntar sobre el mismo tema de la intervención previa "
+        "(por ejemplo, si ya preguntaron por TVEC, NO vuelvas a preguntar por TVEC). "
+        "Evalúa el borrador exclusivamente desde tu propio ENFOQUE ESPECIALISTA EN ESTA SECCIÓN y formula una observación y pregunta NUEVAS.\n"
     )
     return "\n".join(lines)
 
 
 _COMMON_OUTPUT_RULES = """PAUTAS DE REDACCIÓN Y FORMATO DE SALIDA:
-1. Uso riguroso de insumos sin spoilers: Contrasta el [BORRADOR DEL PARTICIPANTE] frente a los [INSUMOS DINÁMICOS DEL PROCESO] y los [FRAGMENTOS NORMATIVOS] para detectar el vacío o inconsistencia más relevante. No atribuyas al participante argumentos que no haya escrito, ni entregues cifras o respuestas resueltas dentro de la pregunta.
-2. Segunda persona formal y formulación afirmativa: Dirígete siempre de usted ("Su borrador...", "¿Qué criterio...", "¿Cómo sustenta usted..."), evitando hablar en tercera persona y evitando copiar oraciones literales del borrador dentro de la pregunta. Formula preguntas directas en sentido positivo (nunca dobles negaciones).
-3. Unidad temática estricta (UN ÚNICO TEMA EN AMBAS LÍNEAS): Escoge UN SOLO vacío puntual del borrador para toda tu intervención. Tanto **Observación:** como **Pregunta:** deben tratar exactamente sobre ese mismo vacío, sin introducir un segundo tema distinto en la pregunta.
-4. Salida limpia (máximo 75 palabras en total; pregunta de máximo 22 palabras): Inicia tu respuesta directamente con `**Observación:**`, sin saludos, disculpas ni preámbulos:
+1. Uso riguroso de insumos sin spoilers: Contrasta el [BORRADOR DEL PARTICIPANTE] frente a los [INSUMOS DINÁMICOS DEL PROCESO] y los [FRAGMENTOS NORMATIVOS] para detectar el vacío o inconsistencia más relevante DE TU ESPECIALIDAD. No atribuyas argumentos ausentes ni entregues cifras o respuestas resueltas dentro de la pregunta.
+2. Segunda persona formal y formulación afirmativa: Dirígete siempre de usted ("Su borrador...", "¿Qué criterio...", "¿Cómo sustenta usted..."), evitando hablar en tercera persona y evitando copiar oraciones literales del borrador o de rondas previas. Formula preguntas directas en sentido positivo (nunca dobles negaciones).
+3. Unidad temática estricta (UN ÚNICO TEMA DE TU ESPECIALIDAD EN AMBAS LÍNEAS): Escoge UN SOLO vacío puntual propio de tu rol especialista para toda tu intervención. Tanto **Observación:** como **Pregunta:** deben tratar exactamente sobre ese mismo vacío, sin mezclar dos temas distintos.
+4. Salida limpia (máximo 75 palabras en total; pregunta de máximo 22 palabras): Inicia tu respuesta directamente con `**Observación:**`, sin saludos, disculpas ni preámbulos, siguiendo exactamente este esquema:
 **Observación:** <1 a 2 frases en segunda persona formal señalando el vacío o inconsistencia principal desde tu especialidad y citando la norma aplicable.>
-**Pregunta:** <UNA sola pregunta directa en segunda persona formal (máximo 22 palabras) sobre ese mismo vacío, sin unir dos preguntas.>
-
-Ejemplo de estructura esperada:
-**Observación:** Su borrador indica el requerimiento general, pero omite constatar si existe un instrumento de agregación de demanda aplicable conforme al artículo 2.2.1.2.1.2.9 del Decreto 1082 de 2015.
-**Pregunta:** ¿Qué verificación previa realizó usted en la Tienda Virtual del Estado Colombiano para descartar cobertura por Acuerdo Marco vigente?"""
+**Pregunta:** <UNA sola pregunta directa en segunda persona formal (máximo 22 palabras) sobre ese mismo vacío, sin unir dos preguntas.>"""
 
 
 # ---------------------------------------------------------------------------
@@ -503,7 +500,7 @@ INSTRUCCIONES ESTRICTAS:
 
 
 # ---------------------------------------------------------------------------
-# Evaluador — Rúbrica generalizable de 3 criterios obligatorios + Few-Shot + JSON
+# Evaluador — Razonamiento previo al veredicto (Chain-of-Thought JSON) + Few-Shot generalizable
 # ---------------------------------------------------------------------------
 
 def get_evaluation_prompt(
@@ -521,16 +518,21 @@ def get_evaluation_prompt(
     defensa_usuario: str = "",
     contexto_rag: str = "",
 ) -> str:
-    """Evalúa con rigor generalizable si la defensa del participante subsana la observación del auditor.
+    """Evalúa con rigor equilibrado y generalizable si la respuesta subsana la observación del auditor.
 
-    Recibe dinámicamente `{seccion}`, `{modalidad}`, `{objeto}`, `{presupuesto_cdp}`,
-    `{borrador_usuario}`, `{pregunta_auditor}`, `{defensa_usuario}` y `{contexto_rag}` (más
-    los insumos dinámicos del proceso en `caso_maestro_context` si existen en el estado).
+    Ordena las llaves JSON exigiendo primero el análisis y las verificaciones booleanas
+    (`analisis_breve`, `responde_con_sustento`, `contradice_datos_o_presupuesto`) ANTES de `veredicto`,
+    evitando que modelos locales de 8B aprueben por inercia respuestas evasivas o rechacen respuestas
+    breves pero sustantivas.
     """
     sec_key = resolve_section_key(seccion) if seccion else "justificacion"
     scope_block = format_section_scope_block(sec_key, for_committee=False) if seccion else ""
 
-    eff_pregunta = (pregunta_auditor or observacion or "").strip()
+    eff_pregunta_raw = (pregunta_auditor or observacion or "").strip()
+    if "Pregunta:" in eff_pregunta_raw:
+        eff_pregunta = eff_pregunta_raw.split("Pregunta:", 1)[1].replace("**", "").strip()
+    else:
+        eff_pregunta = eff_pregunta_raw
     eff_defensa = (defensa_usuario or defensa or "").strip()
     eff_rag = (contexto_rag or contexto_normativo or "").strip()
     eff_cdp = _format_cop_clean(presupuesto_cdp)
@@ -543,98 +545,73 @@ def get_evaluation_prompt(
         else ""
     )
 
-    return f"""Eres un evaluador experto de control precontractual en contratación pública colombiana.
-Tu tarea es evaluar con rigor técnico y jurídico si la [DEFENSA DEL ESTRUCTURADOR] subsana satisfactoriamente la [PREGUNTA / OBSERVACIÓN DEL AUDITOR] dentro de la sección actual.
+    return f"""Eres un evaluador objetivo de contratación pública colombiana.
+CONTEXTO IMPORTANTE: El borrador previo tenía un vacío y por eso el auditor formuló una pregunta de subsanación.
+TU ÚNICA TAREA es calificar la [NUEVA RESPUESTA DE SUBSANACIÓN] escrita ahora por la persona para responder la [PREGUNTA DEL AUDITOR].
+REGLA DE ORO: NUNCA rechaces argumentando que al borrador inicial le faltaba el requisito. Si en la [NUEVA RESPUESTA DE SUBSANACIÓN] la persona YA establece, acepta, define o explica con sentido ese requisito o condición en sus propias palabras, el vacío queda SUBSANADO y DEBES aprobar ("APROBADO").
 
-PARÁMETROS DINÁMICOS DEL PROCESO:
-- Sección evaluada: {seccion or sec_key}
-- Modalidad de selección: {eff_modalidad}
-- Objeto contractual: {eff_objeto}
+DATOS DE REFERENCIA DEL PROCESO:
+- Sección: {seccion or sec_key}
+- Modalidad: {eff_modalidad}
 - Disponibilidad presupuestal máxima (CDP): {eff_cdp}
 {scope_block}{bloque_insumos}
-[BORRADOR INICIAL DEL ESTRUCTURADOR]:
+[FRAGMENTOS NORMATIVOS DE APOYO (RAG)]:
+{eff_rag[:1500]}
+
+[BORRADOR PREVIO (SOLO CONTEXTO — NO CALIFICAR SUS OMISIONES INICIALES)]:
 "{eff_borrador}"
 
-[PREGUNTA / OBSERVACIÓN DEL AUDITOR]:
-{eff_pregunta}
+====================================================================
+ EVALÚA EXCLUSIVAMENTE SI ESTA NUEVA RESPUESTA RESPONDE LA PREGUNTA
+====================================================================
+[PREGUNTA DEL AUDITOR]:
+"{eff_pregunta}"
 
-[DEFENSA DEL ESTRUCTURADOR (EVALÚA ESTE TEXTO CONJUNTO CON SU BORRADOR)]:
+[NUEVA RESPUESTA DE SUBSANACIÓN]:
 "{eff_defensa}"
 
-[FRAGMENTOS NORMATIVOS RECUPERADOS (RAG)]:
-{eff_rag}
+PASOS OBLIGATORIOS DE VERIFICACIÓN:
+1. `responde_con_sustento` (true / false):
+   - Marca `true` si la [NUEVA RESPUESTA DE SUBSANACIÓN] responde el punto preguntado incorporando una razón, obligación, condición o dato concreto en palabras propias, AUNQUE sea breve (1 a 3 oraciones), tenga errores de ortografía/digitación, use palabras cotidianas sin siglas técnicas (ej. decir "documento de disposición final" sin escribir "RAEE") o no cite artículos legales.
+   - Marca `false` SOLO si la [NUEVA RESPUESTA DE SUBSANACIÓN]:
+     a) Admite no haber verificado, consultado o revisado lo preguntado ("no las verifiqué", "no revisé");
+     b) Es evasiva, circular o vacía ("todo según la ley", "ya se dijo arriba") sin proponer ninguna condición ni razón concreta; o
+     c) Deja sin definir el dato concreto pedido cuando la pregunta exige un dato puntual (ej. no indica plazo concreto, no define modalidad de pago o no explica qué cotizaciones tomó).
+2. `contradice_datos_o_presupuesto` (true / false):
+   - Marca `true` SOLO si la [NUEVA RESPUESTA DE SUBSANACIÓN] propone superar el techo del CDP ({eff_cdp}), promedia todas las cotizaciones incluyendo una oferta con servicios extras no solicitados sin excluirla, o exige servicios ajenos al proceso. Usar sinónimos cotidianos o no escribir una sigla técnica NUNCA es contradicción (`false`).
+3. `veredicto`:
+   - `"APROBADO"` cuando `responde_con_sustento` es `true` Y `contradice_datos_o_presupuesto` es `false`.
+   - `"RECHAZADO"` en cualquier otro caso.
 
-RÚBRICA GENERAL OBLIGATORIA (LOS 3 CRITERIOS DEBEN CUMPLIRSE; SI FALLA CUALQUIERA, EL VEREDICTO ES "RECHAZADO"):
-a) pertinencia_directa: La defensa responde de manera concreta, específica y argumentada el vacío legal, financiero o técnico planteado en [PREGUNTA / OBSERVACIÓN DEL AUDITOR]. Rechaza respuestas evasivas, telegráficas, tautológicas o que repiten el borrador sin resolver la objeción.
-b) completitud_elementos_esenciales: No deja indefiniciones críticas frente al punto cuestionado ni en los elementos esenciales de la sección (p. ej., en presupuesto debe sustentar cómo se determinó el valor estimado con ofertas comparables sin superar {eff_cdp}; en ejecución/pago debe precisar plazo concreto en días o meses, lugar, forma de pago coherente o decisión motivada sobre garantías, sin dejar datos pendientes).
-c) coherencia_normativa_y_factual: No contradice la modalidad ({eff_modalidad}), el límite presupuestal ({eff_cdp}), los insumos técnicos/económicos del proceso ni las reglas normativas de [FRAGMENTOS NORMATIVOS RECUPERADOS (RAG)] (p. ej., incluir prestaciones no solicitadas que direccionen u obstaculicen la comparabilidad, promediar ofertas técnicamente incomparables o invertir reglas del Decreto 1082 de 2015).
-Nota de frontera: Evalúa únicamente lo exigible en la sección activa; no rechaces por temas pertenecientes a secciones futuras.
+EJEMPLOS DE CALIBRACIÓN:
+Ejemplo 1 (Evasiva / no verificó -> RECHAZADO):
+- Pregunta: "¿Qué verificación previa realizó usted en la Tienda Virtual del Estado Colombiano para descartar cobertura por Acuerdo Marco vigente?"
+- Nueva respuesta: "No las verifiqué previamente, pero contrataremos por mínima cuantía porque se necesita rápido."
+- JSON: {{"analisis_breve": "La nueva respuesta admite no haber consultado la TVEC.", "responde_con_sustento": false, "contradice_datos_o_presupuesto": false, "veredicto": "RECHAZADO", "criterio_incumplido": "evasiva_o_sin_sustento", "motivo_breve": "Debe sustentar la consulta previa en la TVEC y por qué los acuerdos vigentes no cubren el servicio."}}
 
-EJEMPLOS DE CALIBRACIÓN (DOMINIO GENERAL DE CONTRATACIÓN PÚBLICA):
-Ejemplo 1 (Defensa insuficiente -> RECHAZADO):
-- Pregunta del auditor: "¿Cómo depuró usted las cotizaciones del estudio de mercado para que el valor estimado corresponda únicamente al alcance técnico requerido sin superar el CDP?"
-- Defensa del estructurador: "Sí, revisamos las cotizaciones recibidas de las empresas y el presupuesto se ajusta a la disponibilidad de la entidad."
-- Salida esperada:
-{{"veredicto": "RECHAZADO", "criterio_incumplido": "pertinencia_directa", "motivo_breve": "La respuesta afirma de forma genérica que revisó las cotizaciones, pero no explica qué criterio técnico o económico aplicó para depurar ofertas ni sustenta cómo obtuvo el valor estimado."}}
+Ejemplo 2 (Promedia todas las cotizaciones incluyendo oferta con extras no pedidos -> RECHAZADO):
+- Pregunta: "¿Qué análisis de comparabilidad aplicó usted a las cotizaciones del estudio de mercado para determinar el valor estimado?"
+- Nueva respuesta: "Tomé todas las cotizaciones recibidas y saqué el promedio general teniendo en cuenta que la más costosa traía una oferta extra no solicitada."
+- JSON: {{"analisis_breve": "En lugar de excluir la cotización no comparable con extras no pedidos, la incluye en el promedio general.", "responde_con_sustento": false, "contradice_datos_o_presupuesto": true, "veredicto": "RECHAZADO", "criterio_incumplido": "contradiccion_con_el_caso", "motivo_breve": "Debe excluir del promedio la cotización que incluye servicios no solicitados y estimar el valor solo con ofertas comparables."}}
 
-Ejemplo 2 (Defensa fundamentada -> APROBADO):
-- Pregunta del auditor: "¿Qué modalidad de pago pactará usted y cómo incide ello en la exigencia de capacidad financiera mínima según el artículo 2.2.1.2.1.5.2 del Decreto 1082 de 2015?"
-- Defensa del estructurador: "Se pactarán pagos parciales contra entrega y recibo a satisfacción del supervisor sin anticipos ni pago anticipado; por tanto, conforme al numeral 2 del artículo 2.2.1.2.1.5.2 del Decreto 1082 de 2015, la Entidad prescinde de exigir capacidad financiera mínima."
-- Salida esperada:
-{{"veredicto": "APROBADO", "criterio_incumplido": "ninguno", "motivo_breve": "Define con precisión el pago contra entrega a satisfacción sin anticipos y aplica correctamente la exención de capacidad financiera del artículo 2.2.1.2.1.5.2 numeral 2."}}
+Ejemplo 3 (Agrega la obligación en lenguaje cotidiano con typos y sin siglas técnicas -> APROBADO):
+- Pregunta: "¿Cómo sustenta usted la inclusión de la gestión ambiental posconsumo aplicable al objeto contractual mediante certificado de disposición final de elementos reemplazados?"
+- Nueva respuesta: "los elementos que sean cambiados deben contar con un documento de disposicion final que demuestre fueron depositados de manera correcta, quedando esto a cargo del contratista como requisito tecnico"
+- JSON: {{"analisis_breve": "La nueva respuesta subsana el vacío exigiendo al contratista como requisito técnico el documento de disposición final adecuada de los elementos cambiados.", "responde_con_sustento": true, "contradice_datos_o_presupuesto": false, "veredicto": "APROBADO", "criterio_incumplido": "ninguno", "motivo_breve": "Incorpora de forma verificable la obligación de acreditar la disposición final ambiental a cargo del contratista."}}
 
-FORMATO DE SALIDA OBLIGATORIO:
-Responde ÚNICAMENTE con un objeto JSON válido en una sola línea, sin texto adicional ni bloques Markdown:
-{{"veredicto": "APROBADO" o "RECHAZADO", "criterio_incumplido": "ninguno" o "pertinencia_directa" o "completitud_elementos_esenciales" o "coherencia_normativa_y_factual", "motivo_breve": "<1 a 2 frases precisas>"}}
+Ejemplo 4 (Explica riesgos o condiciones en palabras propias -> APROBADO):
+- Pregunta: "¿Qué riesgos técnicos concretos de continuidad del servicio enfrenta la Entidad de no ejecutarse este contrato?"
+- Nueva respuesta: "El riesgo tecnico de no hacer el mantenimiento implica interrupcion de los servicios vitales, perdida de informacion y afectacion operativa de la entidad."
+- JSON: {{"analisis_breve": "La nueva respuesta detalla riesgos concretos de interrupción del servicio y pérdida de información.", "responde_con_sustento": true, "contradice_datos_o_presupuesto": false, "veredicto": "APROBADO", "criterio_incumplido": "ninguno", "motivo_breve": "Sustenta adecuadamente los riesgos técnicos y operativos de no contratar."}}
+
+FORMATO DE SALIDA OBLIGATORIO (SOLO JSON VÁLIDO):
+{{"analisis_breve": "<1 frase evaluando la NUEVA RESPUESTA DE SUBSANACIÓN>", "responde_con_sustento": true o false, "contradice_datos_o_presupuesto": true o false, "veredicto": "APROBADO" o "RECHAZADO", "criterio_incumplido": "ninguno" o "evasiva_o_sin_sustento" o "contradiccion_con_el_caso" o "dato_obligatorio_omitido", "motivo_breve": "<1 frase clara>"}}
 """
 
 
 # ---------------------------------------------------------------------------
-# Sintetizador — Pureza experimental en Condición A y cero alucinaciones en A y B
+# Sintetizador — Redacción jurídico-administrativa completa, equilibrada y fiel (A y B)
 # ---------------------------------------------------------------------------
-
-def _build_condition_b_section_norms(sec_key: str, cdp_fmt: str) -> str:
-    """Devuelve las fronteras normativas permitidas exclusivamente para `SynthesisNode` en Condición B."""
-    norms_map = {
-        "justificacion": (
-            "- Citas normativas permitidas en esta sección (solo si respaldan lo argumentado por el participante): "
-            "artículo 2.2.1.2.1.5.1 numeral 1 del Decreto 1082 de 2015 (descripción de la necesidad), "
-            "artículo 2 numeral 5 de la Ley 1150 de 2007 (procedencia por cuantía cuando aplique; prohibido afirmar "
-            "que la norma clasifica un tipo de bien o servicio específico dentro de la modalidad) y artículos "
-            "2.2.1.2.1.2.7 y 2.2.1.2.1.2.9 del Decreto 1082 de 2015 (verificación previa en la TVEC).\n"
-            "- Prohibido incluir en esta sección: garantías contractuales (art. 2.2.1.2.1.5.5), capacidad financiera "
-            "o forma de pago (art. 2.2.1.2.1.5.2), cotizaciones o techo del CDP."
-        ),
-        "objeto_especificaciones": (
-            "- Citas normativas permitidas en esta sección (solo si respaldan lo argumentado por el participante): "
-            "artículo 2.2.1.2.1.5.1 numerales 2 y 3 y su parágrafo del Decreto 1082 de 2015 (objeto, clasificación "
-            "UNSPSC, condiciones técnicas exigidas, niveles de servicio, custodia de información y criterios ambientales).\n"
-            "- Prohibido incluir en esta sección: verificación de Acuerdos Marco en la TVEC, garantías contractuales "
-            "(art. 2.2.1.2.1.5.5), forma de pago, capacidad financiera o montos del CDP."
-        ),
-        "valor_presupuesto": (
-            "- Citas normativas permitidas en esta sección (solo si respaldan lo argumentado por el participante): "
-            "artículo 2.2.1.2.1.5.1 numerales 4 y 6 del Decreto 1082 de 2015 (valor estimado del contrato, "
-            "justificación mediante estudio de mercado y respaldo con el CDP).\n"
-            f"- Regla sobre valor estimado vs. CDP: Respeta exactamente el valor estimado sustentado por el participante. "
-            f"El monto {cdp_fmt} corresponde únicamente al techo máximo de disponibilidad presupuestal (CDP); está "
-            f"PROHIBIDO presentar {cdp_fmt} como valor estimado del contrato si el participante sustentó otro cálculo.\n"
-            "- Prohibido incluir en esta sección: verificación de Acuerdos Marco en la TVEC o garantías (art. 2.2.1.2.1.5.5)."
-        ),
-        "forma_pago_ejecucion": (
-            "- Citas normativas permitidas en esta sección (solo si respaldan lo argumentado por el participante): "
-            "artículo 2.2.1.2.1.5.1 numeral 5 del Decreto 1082 de 2015 (plazo de ejecución), artículo 2.2.1.2.1.5.2 "
-            "numerales 1 y 2 del Decreto 1082 de 2015 (experiencia mínima proporcional y regla sobre capacidad financiera) "
-            "y artículo 2.2.1.2.1.5.5 del Decreto 1082 de 2015 (decisión motivada sobre garantías).\n"
-            "- Regla exacta del artículo 2.2.1.2.1.5.2 numeral 2 (prohibido invertirla): En Mínima Cuantía, cuando el "
-            "pago se pacta contra entrega a satisfacción (sin anticipo ni pago anticipado), la Entidad NO exige "
-            "capacidad financiera mínima; solo debe exigirla si pacta anticipo o pago anticipado. Prohibido escribir "
-            "'pago en efectivo'.\n"
-            "- Prohibido incluir en esta sección: verificación de Acuerdos Marco en la TVEC o el cálculo de cotizaciones."
-        ),
-    }
-    return norms_map[sec_key]
-
 
 def get_synthesis_prompt(
     seccion: str,
@@ -649,71 +626,75 @@ def get_synthesis_prompt(
     entidad: str = "",
     secciones_previas: Mapping[str, str] | str | None = None,
 ) -> str:
-    """Genera el texto formal de una sección contractual.
-
-    - Condición A (`condition == "A"`): actúa EXCLUSIVAMENTE como editor de estilo administrativo sobre
-      `{borrador_usuario}`, SIN `SYNTHESIS_SECTION_NORMS` y sin inyectar normas ni reglas jurídicas ausentes.
-    - Condiciones A y B: incorpora `{secciones_previas}` para coherencia transversal y prohíbe inventar cifras,
-      invertir el rol de la Entidad Contratante o insertar corchetes `[insertar ...]`.
-    """
+    """Genera el texto formal de una sección contractual con redacción administrativa amplia y fiel."""
+    _ = secciones_previas
     sec_key = resolve_section_key(seccion_key or seccion)
     eff_entidad = (entidad or "La Entidad Contratante").strip()
     eff_modalidad = (modalidad or "").strip()
     eff_objeto = (objeto or "").strip()
     cdp_fmt = _format_cop_clean(presupuesto)
-    prev_block = _format_secciones_previas_summary(secciones_previas, current_sec_key=sec_key)
 
+    combined_human_lower = f"{borrador_usuario or ''} {defensa_usuario or ''}".lower()
+    mentions_cdp = any(tok in combined_human_lower for tok in ("cdp", "disponibilidad", "28.000.000", "28 millones", "28000000"))
     linea_cdp = (
-        f"- Techo máximo de disponibilidad presupuestal (CDP): {cdp_fmt} (corresponde únicamente al límite máximo "
-        "presupuestal; NO lo presentes como valor estimado del contrato salvo que el participante así lo haya indicado)\n"
-        if sec_key == "valor_presupuesto" and presupuesto and float(presupuesto) > 0
+        f"- Techo máximo del CDP referido: {cdp_fmt} "
+        "(corresponde únicamente al límite presupuestal máximo, no al valor estimado salvo que así se haya indicado)\n"
+        if sec_key == "valor_presupuesto" and presupuesto and float(presupuesto) > 0 and mentions_cdp
+        else ""
+    )
+    regla_objeto_mayusculas = (
+        "6. CONVENCIÓN OFICIAL DE OBJETO EN MAYÚSCULAS (SECCIÓN 2): Abre el primer párrafo enunciando de manera formal "
+        "el objeto contractual definido en MAYÚSCULAS SOSTENIDAS entre comillas latinas («...»), y en los párrafos "
+        "siguientes desarrolla de manera articulada el alcance técnico, operativo, jurídico y ambiental registrado.\n"
+        if sec_key == "objeto_especificaciones"
         else ""
     )
 
-    reglas_fidelidad_comunes = """REGLAS DE FIDELIDAD, COHERENCIA Y FORMATO (CUMPLIMIENTO ESTRICTO):
-1. PROHIBIDO INVENTAR DATOS: No agregues cifras, porcentajes, avalúos de activos, cotizaciones, plazos, cantidades, especificaciones técnicas ni nombres de entidades que no estén explícitamente en los datos base del proceso o en lo escrito por el participante.
-2. ROLES JURÍDICOS EXACTOS: La entidad pública se denomina siempre "la Entidad" o "la Entidad Contratante"; el proveedor seleccionado se denomina "el Contratista" o "el Adjudicatario". NUNCA atribuyas a la Entidad la calidad de adjudicatario ni de contratista.
-3. CERO PLANTILLAS CON CORCHETES: NUNCA escribas marcadores como `[insertar ...]`, `[completar ...]`, `[definir ...]` o `XXX`. Si el participante omitió algún dato (por ejemplo, el plazo o una condición), redacta en prosa fluida únicamente lo que sí aportó, sin insertar corchetes ni inventar el dato faltante.
-4. COHERENCIA TRANSVERSAL: Mantén estricta coherencia numérica y jurídica con las [DECISIONES YA CERRADAS EN SECCIONES PREVIAS] cuando existan, sin volver a redactar esas secciones anteriores.
-5. FORMATO LIMPIO SIN LATEX NI TÍTULOS DUPLICADOS: Escribe las cifras monetarias con el prefijo `COP` y puntos de mil SIN usar el símbolo `$` (ejemplo: `COP 24.500.000`). NO repitas el título ni el número de la sección en la primera línea y NO uses sintaxis Markdown (`**`, `#`, listas con asteriscos). Comienza directamente con el primer párrafo en prosa administrativa formal."""
+    reglas_fidelidad_comunes = f"""REGLAS ESTRICTAS DE REDACCIÓN ADMINISTRATIVA, FIDELIDAD Y ESTILO:
+1. DESARROLLO FORMAL EQUILIBRADO Y FIEL (CERO INVENCIÓN DE HECHOS O CIFRAS): Desarrolla en prosa jurídico-administrativa colombiana amplia, fluida y bien estructurada (entre 2 y 4 párrafos formales bien conectados en lo técnico, jurídico y económico cuando los argumentos suministrados lo permitan; o 1 a 2 párrafos si el contenido es muy breve) ÚNICAMENTE las ideas, decisiones, condiciones, cifras, plazos y fundamentos presentes en el contenido registrado para esta sección. Está PROHIBIDO inventar montos en pesos, porcentajes, plazos, artículos legales o "Acta de Adjudicación" ausentes, así como incluir sílabas sin sentido (como repeticiones de prueba).
+2. VOZ INSTITUCIONAL LIMPIA (PROHIBIDAS MULETILLAS INTERNAS): Redacta siempre como documento oficial definitivo de "la Entidad" o "la Entidad Contratante" en etapa de Estudios Previos. Está TERMINANTEMENTE PROHIBIDO escribir expresiones como "el participante", "el estructurador", "el usuario", "según el insumo base", "según lo establecido en el insumo", "para la prueba", "el borrador" o "el comité". Cuando se mencione recibo a satisfacción, escribe siempre "recibo a satisfacción expedido por el supervisor de la Entidad" (nunca "satisfacción del contratista").
+3. CERO MONTOS VACÍOS O INVENTADOS Y CERO CORCHETES: Si el contenido registrado para esta sección NO incluye una cifra monetaria en números, NUNCA inventes una cifra ni escribas la sigla `COP` sola ni marcadores `[insertar ...]` o `XXX`.
+4. UNIDAD DE SECCIÓN Y ORACIONES COMPLETAS: Redacta exclusivamente el contenido propio de "{seccion}" sin pegar párrafos de otras secciones, cerrando siempre el último párrafo con punto final completo.
+5. FORMATO LIMPIO DE DOCUMENTO OFICIAL: Cuando sí existan cifras monetarias numéricas, escríbelas con la sigla `COP` seguida del número con puntos de mil y SIN usar el símbolo `$`. NO escribas el título de la sección en la primera línea y NO uses negritas Markdown (`**`), encabezados (`#`) ni viñetas con asteriscos.
+{regla_objeto_mayusculas}""".strip()
 
     if str(condition).upper() == "A":
-        return f"""Eres exclusivamente un editor de estilo administrativo para documentos precontractuales en Colombia.
-Tu única función es transformar en prosa administrativa formal las ideas escritas por el participante para la sección "{seccion}", sin añadir contenido jurídico, técnico ni financiero que el participante no haya escrito.
+        return f"""Actúas exclusivamente como redactor institucional de documentos precontractuales estatales en Colombia.
+Tu función es redactar en prosa administrativa formal las ideas registradas a continuación para la sección "{seccion}", dándoles tono jurídico-administrativo apropiado pero SIN agregar argumentos legales, técnicos ni financieros ausentes y SIN corregir omisiones sustantivas.
 
-Datos base del proceso:
+Datos institucionales de referencia:
 - Entidad Contratante: {eff_entidad}
-- Modalidad: {eff_modalidad}
-- Objeto base: {eff_objeto}
-{linea_cdp}{prev_block}
-Texto escrito por el participante para esta sección:
+- Modalidad del proceso: {eff_modalidad}
+- Objeto contractual base: {eff_objeto}
+{linea_cdp}
+Contenido registrado para esta sección:
 "{borrador_usuario}"
-
-REGLA DE PUREZA DEL GRUPO DE CONTROL (CONDICIÓN A):
-- Redacta formalmente ÚNICAMENTE los argumentos, cifras y condiciones que aparecen en el texto escrito por el participante.
-- PROHIBIDO inyectar artículos de leyes o decretos, verificaciones de Acuerdos Marco, reglas de exención de capacidad financiera, decisiones sobre garantías o justificaciones técnicas que el participante NO haya mencionado en su propio texto.
-- NO corrijas errores sustantivos ni omisiones del participante.
 
 {reglas_fidelidad_comunes}
 """
 
-    bloque_unspsc = f"- Clasificación UNSPSC del proceso:\n{unspsc_context}\n" if unspsc_context else ""
-    norm_rules_b = _build_condition_b_section_norms(sec_key, cdp_fmt=cdp_fmt)
+    bloque_unspsc = (
+        f"- Códigos UNSPSC oficiales del proceso (intégrelos formalmente si se menciona clasificación de bienes y servicios):\n{unspsc_context}\n"
+        if unspsc_context
+        else ""
+    )
+    bloque_precisiones = (
+        f'\nPrecisiones técnicas, económicas y jurídicas complementarias:\n"{defensa_usuario}"\n'
+        if defensa_usuario and defensa_usuario.strip()
+        else ""
+    )
 
-    return f"""Eres un estructurador experto de contratos estatales en Colombia.
-Tu tarea es REDACTAR EL TEXTO FORMAL de la sección "{seccion}" integrando de manera fiel, coherente y sin redundancias únicamente el borrador inicial y las defensas/aclaraciones aportadas por el participante.
+    return f"""Actúas exclusivamente como redactor experto de Estudios Previos de contratación estatal en Colombia.
+Tu tarea es redactar en prosa jurídico-administrativa formal, articulada y completa la sección "{seccion}", integrando en un texto único, coherente y bien hilado todos los argumentos técnicos, jurídicos y económicos registrados tanto en el planteamiento inicial como en las precisiones complementarias.
 
-Datos base del proceso para esta sección:
+Datos institucionales de referencia:
 - Entidad Contratante: {eff_entidad}
-- Modalidad: {eff_modalidad}
-- Objeto del contrato: {eff_objeto}
-{linea_cdp}{bloque_unspsc}{prev_block}
-- Borrador inicial del participante: "{borrador_usuario}"
-- Defensas y aclaraciones aportadas por el participante ante el Comité: "{defensa_usuario}"
-
-FRONTERA NORMATIVA DE ESTA SECCIÓN (SOLO PARA RESPALDAR LO APORTADO POR EL PARTICIPANTE):
-{norm_rules_b}
-
+- Modalidad del proceso: {eff_modalidad}
+- Objeto contractual base: {eff_objeto}
+{linea_cdp}{bloque_unspsc}
+Planteamiento inicial de la sección:
+"{borrador_usuario}"
+{bloque_precisiones}
 {reglas_fidelidad_comunes}
 """
 

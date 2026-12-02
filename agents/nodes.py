@@ -282,6 +282,36 @@ def _clean_committee_output(raw: str) -> str:
     return candidate.strip()
 
 
+_COMMITTEE_STOPWORDS = {
+    "observación", "observacion", "pregunta", "borrador", "usted", "decreto",
+    "1082", "2015", "artículo", "articulo", "numeral", "para", "como", "este",
+    "esta", "proceso", "entidad", "contratación", "contratacion", "qué", "que",
+    "cómo", "como", "cuál", "cual", "por", "del", "las", "los", "una", "con",
+    "sin", "sobre", "según", "segun", "conforme", "omite", "indica", "describe",
+}
+
+
+def _is_duplicate_observation(obs: str, prev_list: list[str] | None) -> bool:
+    """Detecta si una nueva observación repite sustancialmente alguna observación previa de la sección."""
+    if not prev_list:
+        return False
+    cur_norm = re.sub(r"\W+", " ", (obs or "").lower()).strip()
+    cur_tokens = {w for w in cur_norm.split() if len(w) > 3 and w not in _COMMITTEE_STOPWORDS}
+    if not cur_tokens:
+        return False
+    for prev in prev_list:
+        prev_norm = re.sub(r"\W+", " ", (prev or "").lower()).strip()
+        if cur_norm == prev_norm:
+            return True
+        prev_tokens = {w for w in prev_norm.split() if len(w) > 3 and w not in _COMMITTEE_STOPWORDS}
+        if not prev_tokens:
+            continue
+        union = cur_tokens | prev_tokens
+        if union and (len(cur_tokens & prev_tokens) / len(union)) >= 0.50:
+            return True
+    return False
+
+
 def _is_valid_committee_observation(obs: str) -> bool:
     """Verifica que la observación del comité no esté vacía, truncada (<25 chars) ni sea un falso rechazo."""
     txt = (obs or "").strip()
@@ -293,11 +323,36 @@ def _is_valid_committee_observation(obs: str) -> bool:
     return True
 
 
-def _clean_synthesis_output(raw: str, seccion_nombre: str = "") -> str:
+def _has_synthesis_defect(raw_text: str, modalidad: str = "", human_text: str = "") -> bool:
+    """Detecta defectos formales conocidos antes del posprocesamiento para disparar 1 reintento limpio:
+    - Sigla `COP` huérfana sin dígitos numéricos a continuación (ej. `COP ,`).
+    - Cifras monetarias `COP <número>` inventadas cuando el insumo humano no aportó ningún dígito.
+    - Marcadores de plantilla entre corchetes `[...]`.
+    - Fugas metadiscursivas (`participante`, `estructurador`, `comité evaluador`).
+    - Mención impropia de `Acta de Adjudicación` en procesos de Mínima Cuantía.
+    """
+    txt = (raw_text or "").strip()
+    if not txt:
+        return True
+    if re.search(r"\[[^\]]{2,80}\]", txt):
+        return True
+    if re.search(r"\bCOP\b(?!\s*\$?\s*\d)", txt):
+        return True
+    if human_text and not re.search(r"\d", human_text) and re.search(r"\bCOP\s*\$?\s*\d", txt):
+        return True
+    if re.search(r"\b(?:participante|estructurador|comit[eé]\s+evaluador)\b", txt, flags=re.IGNORECASE):
+        return True
+    if "mínima cuantía" in (modalidad or "").lower() or "minima cuantia" in (modalidad or "").lower():
+        if re.search(r"\bacta\s+de\s+adjudicaci[oó]n\b", txt, flags=re.IGNORECASE):
+            return True
+    return False
+
+
+def _clean_synthesis_output(raw: str, seccion_nombre: str = "", modalidad: str = "") -> str:
     """Limpia el texto generado por `SynthesisNode`:
     - Elimina la repetición del título de la sección si aparece como primera línea aislada.
     - Reemplaza el signo `$` monetario por formato `COP ` limpio para evitar ecuaciones LaTeX en Streamlit.
-    - Retira asteriscos o encabezados Markdown residuales.
+    - Elimina marcadores con corchetes, siglas `COP` huérfanas sin número y fugas de rol (`el participante`).
     """
     txt = (raw or "").strip()
     if not txt:
@@ -323,17 +378,90 @@ def _clean_synthesis_output(raw: str, seccion_nombre: str = "") -> str:
     cleaned = "\n".join(lines).strip()
     cleaned = cleaned.replace("**", "")
     # Eliminar marcadores de plantilla con corchetes si el modelo llegara a emitir alguno
-    cleaned = re.sub(r"\[(?:insertar|completar|indicar|definir|pendiente)[^\]]*\]", "", cleaned, flags=re.IGNORECASE)
-    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"\[[^\]]{1,90}\]", "", cleaned)
+    # Corregir fugas metadiscursivas residuales hacia voz institucional
+    cleaned = re.sub(r"\b[Dd]el\s+(?:participante|estructurador)\b", "de la Entidad", cleaned)
+    cleaned = re.sub(r"\b[Aa]l\s+(?:participante|estructurador)\b", "a la Entidad", cleaned)
+    cleaned = re.sub(r"\b[Ee]l\s+(?:participante|estructurador)\b", "la Entidad", cleaned)
+    cleaned = re.sub(
+        r",?\s*seg[uú]n\s+(?:lo\s+establecido\s+en\s+)?el\s+insumo(?:\s+base)?(?:\s+de\s+la\s+secci[oó]n)?",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\b(?:la\s+)?recepci[oó]n\s+de\s+la\s+satisfacci[oó]n\s+del\s+contratista\b",
+        "recibo a satisfacción expedido por el supervisor de la Entidad",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(
+        r"\bsatisfacci[oó]n\s+del\s+contratista\b",
+        "recibo a satisfacción por parte del supervisor de la Entidad",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    if "mínima cuantía" in (modalidad or "").lower() or "minima cuantia" in (modalidad or "").lower():
+        cleaned = re.sub(
+            r"\b[Aa]cta\s+de\s+[Aa]djudicaci[oó]n\b",
+            "comunicación de aceptación de la oferta",
+            cleaned,
+        )
     # Normalizar montos monetarios con $ a COP sin signo $
     cleaned = re.sub(r"\bCOP\s*\$\s*", "COP ", cleaned)
     cleaned = re.sub(r"\$\s*(?=\d)", "COP ", cleaned)
     cleaned = re.sub(r"\bCOP\s+COP\b", "COP", cleaned)
+    # Eliminar cualquier `COP` huérfano no seguido de dígitos (ej. `por un monto de COP ,`)
+    cleaned = re.sub(
+        r"\b(?:por\s+)?(?:un\s+)?(?:monto|valor)\s+(?:estimado\s+)?de\s+COP\b(?!\s*\d)\s*[,;:]?",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
+    cleaned = re.sub(r"\bCOP\b(?!\s*\d)", "", cleaned)
+    # Limpiar espacios dobles y signos de puntuación precedidos de espacio
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r"\s+([,.;:])", r"\1", cleaned)
+    cleaned = re.sub(r"([,;:])\s*\1+", r"\1", cleaned)
     return cleaned.strip()
 
 
+_EVASION_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\bno\s+(?:las?\s+|los?\s+|la\s+|lo\s+)?(?:verifiqu[eé]|revis[eé]|consult[eé]|valid[eé]|comprob[eé]|calcul[eé])\b",
+        flags=re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bsin\s+haber\s+(?:verificado|revisado|consultado|calculado)\b",
+        flags=re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bno\s+hay\s+nada\s+m[aá]s\s+que\s+(?:agregar|decir|a[nñ]adir|aportar)\b",
+        flags=re.IGNORECASE,
+    ),
+    re.compile(
+        r"\bya\s+(?:se\s+)?(?:revis[oó]|dijo|expliqu[eé]|indic[oó])\s+(?:todo\s+)?(?:lo\s+anterior|arriba|antes|en\s+el\s+borrador)\b",
+        flags=re.IGNORECASE,
+    ),
+)
+
+
+def _detect_explicit_evasion(defensa: str) -> str | None:
+    """Detecta de forma determinista admisiones explícitas de falta de verificación o respuestas circulares vacías."""
+    txt = (defensa or "").strip()
+    if not txt:
+        return "La respuesta está vacía y no aporta sustento frente a la pregunta formulada."
+    for pat in _EVASION_PATTERNS:
+        if pat.search(txt):
+            return (
+                "La respuesta admite no haber realizado la verificación requerida o remite de forma circular "
+                "sin sustentar el punto consultado por el Comité."
+            )
+    return None
+
+
 def _parse_evaluation_response(raw_text: str) -> dict[str, Any]:
-    """Parsea la respuesta estructurada JSON de `EvaluateNode` con resguardo tolerante a formato."""
+    """Parsea la respuesta estructurada JSON de `EvaluateNode` verificando consistencia booleana."""
     txt = (raw_text or "").strip()
     if not txt:
         return {
@@ -349,16 +477,46 @@ def _parse_evaluation_response(raw_text: str) -> dict[str, Any]:
         try:
             data = json.loads(json_match.group(0))
             veredicto_raw = str(data.get("veredicto", "")).strip().upper()
-            motivo = str(data.get("motivo_breve", "") or "").strip()
+            motivo = str(data.get("motivo_breve", "") or data.get("analisis_breve", "") or "").strip()
             criterio = str(data.get("criterio_incumplido", "ninguno") or "ninguno").strip()
+            resp_sustento = data.get("responde_con_sustento")
+            contradice = data.get("contradice_datos_o_presupuesto")
+
+            # Consistencia lógica determinista sobre las banderas de razonamiento previo
+            if contradice is True:
+                return {
+                    "aprobada": False,
+                    "fallback_used": False,
+                    "motivo_breve": motivo,
+                    "criterio_incumplido": (
+                        criterio if criterio not in ("", "ninguno") else "contradiccion_con_el_caso"
+                    ),
+                }
+            if resp_sustento is False:
+                return {
+                    "aprobada": False,
+                    "fallback_used": False,
+                    "motivo_breve": motivo,
+                    "criterio_incumplido": (
+                        criterio if criterio not in ("", "ninguno") else "evasiva_o_sin_sustento"
+                    ),
+                }
+
             if "RECHAZAD" in veredicto_raw and "APROBAD" not in veredicto_raw:
                 return {
                     "aprobada": False,
                     "fallback_used": False,
                     "motivo_breve": motivo,
-                    "criterio_incumplido": criterio if criterio != "ninguno" else "pertinencia_directa",
+                    "criterio_incumplido": criterio if criterio != "ninguno" else "evasiva_o_sin_sustento",
                 }
             if "APROBAD" in veredicto_raw and "RECHAZAD" not in veredicto_raw:
+                return {
+                    "aprobada": True,
+                    "fallback_used": False,
+                    "motivo_breve": motivo,
+                    "criterio_incumplido": "ninguno",
+                }
+            if resp_sustento is True and contradice is False:
                 return {
                     "aprobada": True,
                     "fallback_used": False,
@@ -393,7 +551,7 @@ def _parse_evaluation_response(raw_text: str) -> dict[str, Any]:
             "aprobada": False,
             "fallback_used": False,
             "motivo_breve": motivo_fb,
-            "criterio_incumplido": criterio_fb if criterio_fb != "ninguno" else "pertinencia_directa",
+            "criterio_incumplido": criterio_fb if criterio_fb != "ninguno" else "evasiva_o_sin_sustento",
         }
     if has_aprobado and not has_rechazado:
         return {
@@ -411,19 +569,35 @@ def _parse_evaluation_response(raw_text: str) -> dict[str, Any]:
     }
 
 
-def _invoke_llm_with_temp(llm: Any, prompt: str, temperature: float) -> str:
-    """Invoca el LLM con la temperatura indicada si es un modelo Pydantic/LangChain (`OllamaLLM`),
-    manteniendo retrocompatibilidad directa con mocks de pruebas unitarias.
+def _invoke_llm_with_temp(
+    llm: Any,
+    prompt: str,
+    temperature: float,
+    json_mode: bool = False,
+    max_tokens: int | None = None,
+) -> str:
+    """Invoca el LLM con la temperatura indicada, `format='json'` opcional y tope `num_predict`
+    para evitar divagaciones largas en `OllamaLLM`, manteniendo compatibilidad con mocks.
     """
     if hasattr(llm, "model_copy") and hasattr(llm, "temperature"):
         try:
-            bound_llm = llm.model_copy(update={"temperature": temperature})
+            updates: dict[str, Any] = {"temperature": temperature}
+            if json_mode and hasattr(llm, "format"):
+                updates["format"] = "json"
+            if max_tokens is not None and hasattr(llm, "num_predict"):
+                updates["num_predict"] = max_tokens
+            bound_llm = llm.model_copy(update=updates)
             return str(bound_llm.invoke(prompt))
         except Exception:
             pass
     if hasattr(llm, "bind"):
         try:
-            return str(llm.bind(temperature=temperature).invoke(prompt))
+            bind_kwargs: dict[str, Any] = {"temperature": temperature}
+            if json_mode:
+                bind_kwargs["format"] = "json"
+            if max_tokens is not None:
+                bind_kwargs["num_predict"] = max_tokens
+            return str(llm.bind(**bind_kwargs).invoke(prompt))
         except Exception:
             pass
     return str(llm.invoke(prompt))
@@ -727,23 +901,28 @@ def committee_node(state: DialecticState) -> dict:
         ),
     )
 
+    prev_obs_list = state.get("observaciones_auditor", [])
     try:
         observacion = _clean_committee_output(
-            _invoke_llm_with_temp(llm, prompt, temperature=TEMP_COMMITTEE)
+            _invoke_llm_with_temp(llm, prompt, temperature=TEMP_COMMITTEE, max_tokens=190)
         )
-        if not _is_valid_committee_observation(observacion):
+        if not _is_valid_committee_observation(observacion) or _is_duplicate_observation(observacion, prev_obs_list):
             logger.warning(
-                "Committee [%s | %s] devolvió salida corta/inválida (%d chars); reintentando con temperature=0.20.",
+                "Committee [%s | %s] devolvió salida corta o repetida respecto a ronda previa; reintentando.",
                 agente,
                 section_key,
-                len(observacion),
+            )
+            anti_dup_prompt = (
+                prompt
+                + "\nCORRECCIÓN OBLIGATORIA: NO repitas el tema de la intervención anterior; formula una observación "
+                "y pregunta completamente nuevas desde tu especialidad actual."
             )
             observacion = _clean_committee_output(
-                _invoke_llm_with_temp(llm, prompt, temperature=0.20)
+                _invoke_llm_with_temp(llm, anti_dup_prompt, temperature=0.25, max_tokens=190)
             )
-        if not _is_valid_committee_observation(observacion):
+        if not _is_valid_committee_observation(observacion) or _is_duplicate_observation(observacion, prev_obs_list):
             logger.warning(
-                "Committee [%s | %s] volvió a fallar tras reintento; aplicando fallback determinista.",
+                "Committee [%s | %s] mantuvo salida inválida/repetida tras reintento; aplicando fallback especialista.",
                 agente,
                 section_key,
             )
@@ -806,7 +985,7 @@ def tutor_node(state: DialecticState) -> dict:
     )
 
     try:
-        pista = _invoke_llm_with_temp(llm, prompt, temperature=TEMP_COMMITTEE).strip()
+        pista = _invoke_llm_with_temp(llm, prompt, temperature=TEMP_COMMITTEE, max_tokens=190).strip()
         observaciones_new = state.get("observaciones_auditor", []) + [f"📚 PISTA DEL TUTOR:\n{pista}"]
         historial = state.get("historial_agentes", []) + ["tutor"]
         iteracion = state.get("iteracion_actual", 0) + 1
@@ -846,6 +1025,23 @@ def evaluate_node(state: DialecticState) -> dict:
             "criterio_incumplido": "pertinencia_directa",
         }
 
+    # Pre-filtro determinista para admisiones explícitas de falta de verificación o evasión circular
+    evasion_reason = _detect_explicit_evasion(defensas[-1])
+    if evasion_reason is not None:
+        logger.info(
+            "Evaluación iteración %d/%d: RECHAZADA por pre-filtro determinista de evasión (force_synthesis=%s).",
+            iteracion,
+            max_iter,
+            force_synth,
+        )
+        return {
+            "friccion_aprobada": False,
+            "eval_fallback_used": False,
+            "force_synthesis": force_synth,
+            "motivo_evaluacion": evasion_reason,
+            "criterio_incumplido": "evasiva_o_sin_sustento",
+        }
+
     cfg = state.get("config", {})
     seccion_ref = state.get("seccion_actual") or state.get("seccion_nombre", "justificacion")
     seccion_label = state.get("seccion_nombre") or seccion_ref
@@ -868,8 +1064,11 @@ def evaluate_node(state: DialecticState) -> dict:
     )
 
     try:
-        raw_eval = _invoke_llm_with_temp(llm, prompt, temperature=TEMP_EVAL_SYNTH)
+        raw_eval = _invoke_llm_with_temp(llm, prompt, temperature=0.0, json_mode=True, max_tokens=180)
         parsed = _parse_evaluation_response(raw_eval)
+        if parsed["fallback_used"]:
+            raw_eval = _invoke_llm_with_temp(llm, prompt, temperature=TEMP_EVAL_SYNTH, json_mode=False, max_tokens=180)
+            parsed = _parse_evaluation_response(raw_eval)
         aprobada = bool(parsed["aprobada"])
         fallback_used = bool(parsed["fallback_used"])
         motivo_breve = str(parsed["motivo_breve"])
@@ -929,6 +1128,7 @@ def synthesis_node(state: DialecticState) -> dict:
     secciones_previas = state.get("secciones_completadas") or {}
 
     if condition == "A":
+        human_combined = borrador_usuario
         prompt = _prompts_module.get_synthesis_prompt(
             seccion=seccion_nombre,
             objeto=objeto,
@@ -945,6 +1145,7 @@ def synthesis_node(state: DialecticState) -> dict:
     else:
         defensas = state.get("defensas_usuario", [])
         defensa_consolidada = "\n".join(defensas) if defensas else ""
+        human_combined = f"{borrador_usuario}\n{defensa_consolidada}".strip()
         codigos_unspsc = cfg.get("codigos_unspsc") or CASO_MAESTRO_TI["codigos_unspsc"]
         unspsc_context = (
             format_unspsc_for_prompt(codigos_unspsc)
@@ -966,8 +1167,24 @@ def synthesis_node(state: DialecticState) -> dict:
         )
 
     try:
-        raw_texto = _invoke_llm_with_temp(llm, prompt, temperature=TEMP_EVAL_SYNTH)
-        texto = _clean_synthesis_output(raw_texto, seccion_nombre=seccion_nombre)
+        raw_texto = _invoke_llm_with_temp(llm, prompt, temperature=TEMP_EVAL_SYNTH, max_tokens=650)
+        if _has_synthesis_defect(raw_texto, modalidad=modalidad, human_text=human_combined):
+            logger.warning(
+                "SynthesisNode detectó defecto formal en primer intento (%s); reintentando con corrección estricta.",
+                section_key,
+            )
+            retry_prompt = (
+                prompt
+                + "\nCORRECCIÓN OBLIGATORIA: Reescribe el texto completo en prosa institucional formal ('la Entidad'), "
+                "cerrando el último párrafo con punto final, sin usar 'participante', 'estructurador' ni 'insumo base', "
+                "sin inventar cifras monetarias que no estén en el texto, sin escribir 'COP' sin número, sin corchetes "
+                "y sin mencionar 'Acta de Adjudicación'."
+            )
+            raw_texto = _invoke_llm_with_temp(llm, retry_prompt, temperature=0.05, max_tokens=600)
+        texto = _clean_synthesis_output(raw_texto, seccion_nombre=seccion_nombre, modalidad=modalidad)
+        if human_combined and not re.search(r"\d", human_combined):
+            texto = re.sub(r"\bCOP\s*[\d.,]+", "", texto)
+            texto = re.sub(r"[ \t]{2,}", " ", texto).strip()
         logger.info("Síntesis generada (condition=%s, seccion=%s): %d caracteres.", condition, section_key, len(texto))
         return {"texto_final": texto}
     except Exception as e:

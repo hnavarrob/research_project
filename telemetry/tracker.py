@@ -312,9 +312,11 @@ class TelemetryTracker:
         elapsed_override_s: float | None = None,
         session_id: str | None = None,
         condition: str | None = None,
+        pregunta_auditor: str | None = None,
     ) -> float | None:
-        """Registra el dwell time (tiempo de reflexión/escritura de defensa en Condición B)
-        y actualiza `total_active_writing_time_s` de la sección.
+        """Registra el dwell time (tiempo de reflexión/escritura de defensa en Condición B),
+        persiste en `valor_texto` la observación/pregunta formulada por el auditor y actualiza
+        `total_active_writing_time_s` de la sección.
         """
         sid = session_id or self._session_id
         cond = condition or self._condition
@@ -329,6 +331,7 @@ class TelemetryTracker:
             return None
 
         dwell_seconds = round(dwell_seconds, 2)
+        obs_clean = (pregunta_auditor or "").strip() or None
         self._db.insert_event(
             session_id=sid,
             seccion=seccion,
@@ -337,6 +340,7 @@ class TelemetryTracker:
             tipo_evento="dwell_time_seconds",
             timestamp=self._now(),
             valor_numerico=dwell_seconds,
+            valor_texto=obs_clean,
             condition=cond,
             dwell_time_s=dwell_seconds,
         )
@@ -454,30 +458,57 @@ class TelemetryTracker:
         eval_fallback_used: bool = False,
         session_id: str | None = None,
         condition: str | None = None,
+        motivo: str | None = None,
+        criterio: str | None = None,
     ) -> None:
-        """Registra el resultado de `EvaluateNode` guardando `eval_fallback_used` (0 o 1) en `events`."""
+        """Registra el resultado de `EvaluateNode` preservando intacto `evaluacion_resultado`
+        (`aprobada` / `rechazada` / `aprobada_fallback`) y guardando además `evaluacion_detalle`
+        con el criterio y motivo breve cuando estén disponibles.
+        """
         sid = session_id or self._session_id
         cond = condition or self._condition
         if not sid:
             return
 
         fb_int = 1 if eval_fallback_used else 0
+        now_iso = self._now()
         agg = self._db.get_section_aggregates(sid, seccion)
+        veredicto_txt = (
+            "aprobada_fallback"
+            if (aprobada and eval_fallback_used)
+            else ("aprobada" if aprobada else "rechazada")
+        )
         self._db.insert_event(
             session_id=sid,
             seccion=seccion,
             fase="evaluacion",
             agente=agente,
             tipo_evento="evaluacion_resultado",
-            timestamp=self._now(),
+            timestamp=now_iso,
             valor_numerico=float(fb_int),
-            valor_texto="aprobada_fallback" if (aprobada and eval_fallback_used) else ("aprobada" if aprobada else "rechazada"),
+            valor_texto=veredicto_txt,
             condition=cond,
             draft_writing_time_s=float(agg["draft_writing_time_s"]),
             total_active_writing_time_s=float(agg["total_active_writing_time_s"]),
             total_user_tokens=int(agg["total_user_tokens"]),
             eval_fallback_used=fb_int,
         )
+        motivo_clean = (motivo or "").strip()
+        criterio_clean = (criterio or "").strip()
+        if motivo_clean or (criterio_clean and criterio_clean != "ninguno"):
+            detalle_txt = f"[{veredicto_txt.upper()} | {criterio_clean or 'ninguno'}] {motivo_clean}".strip()
+            self._db.insert_event(
+                session_id=sid,
+                seccion=seccion,
+                fase="evaluacion",
+                agente=agente,
+                tipo_evento="evaluacion_detalle",
+                timestamp=now_iso,
+                valor_numerico=1.0 if aprobada else 0.0,
+                valor_texto=detalle_txt[:600],
+                condition=cond,
+                eval_fallback_used=fb_int,
+            )
 
     record_evaluation_result = record_evaluation
 
@@ -486,14 +517,18 @@ class TelemetryTracker:
         seccion: str,
         session_id: str | None = None,
         condition: str | None = None,
+        texto_final: str | None = None,
     ) -> dict[str, float | int]:
-        """Marca una sección como completada consolidando `total_active_writing_time_s` y `total_user_tokens`."""
+        """Marca una sección como completada consolidando `total_active_writing_time_s`, `total_user_tokens`
+        y respaldando en `valor_texto` el texto formal sintetizado de la sección.
+        """
         sid = session_id or self._session_id
         cond = condition or self._condition
         if not sid:
             return {}
 
         agg = self._db.sync_section_and_session_aggregates(sid, seccion)
+        txt_clean = (texto_final or "").strip() or None
         self._db.insert_event(
             session_id=sid,
             seccion=seccion,
@@ -502,6 +537,7 @@ class TelemetryTracker:
             tipo_evento="seccion_completada",
             timestamp=self._now(),
             valor_numerico=float(agg["total_active_writing_time_s"]),
+            valor_texto=txt_clean,
             condition=cond,
             draft_writing_time_s=float(agg["draft_writing_time_s"]),
             dwell_time_s=float(agg["dwell_time_sum_s"]),
@@ -515,13 +551,15 @@ class TelemetryTracker:
         seccion: str,
         session_id: str | None = None,
         condition: str | None = None,
+        pista_tutor: str | None = None,
     ) -> None:
-        """Registra que se activó el tutor (el usuario falló 2 veces)."""
+        """Registra que se activó el tutor (tras 2 rechazos) guardando la pista entregada en `valor_texto`."""
         sid = session_id or self._session_id
         cond = condition or self._condition
         if not sid:
             return
 
+        pista_clean = (pista_tutor or "").strip() or None
         self._db.insert_event(
             session_id=sid,
             seccion=seccion,
@@ -529,6 +567,7 @@ class TelemetryTracker:
             agente="tutor",
             tipo_evento="tutor_activado",
             timestamp=self._now(),
+            valor_texto=pista_clean,
             condition=cond,
         )
 
