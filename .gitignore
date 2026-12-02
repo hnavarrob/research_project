@@ -38,4 +38,4 @@ temp/
 .vscode/
 .idea/
 *.swp
-*.swo
+*.swotelemetry.db*

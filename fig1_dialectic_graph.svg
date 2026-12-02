@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="1230" viewBox="0 0 1060 1230">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9.2" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse">
+      <path d="M 0 1.2 L 9.5 5 L 0 8.8 z" fill="#1f1f1f"/>
+    </marker>
+    <style>
+      .node-title { font-family: "Times New Roman", Times, Georgia, serif; font-size: 19px; fill: #111111; }
+      .node-sub   { font-family: "Times New Roman", Times, Georgia, serif; font-size: 16px; fill: #1f1f1f; }
+      .edge-lbl   { font-family: "Times New Roman", Times, Georgia, serif; font-size: 15.5px; fill: #111111; }
+      .edge-path  { fill: none; stroke: #1f1f1f; stroke-width: 1.8; marker-end: url(#arrow); }
+      .box-white  { fill: #ffffff; stroke: #1f1f1f; stroke-width: 1.8; }
+      .shape-gray { fill: #ebebeb; stroke: #1f1f1f; stroke-width: 1.8; }
+    </style>
+  </defs>
+
+  <!-- Solid white background for clean Word / PDF embedding -->
+  <rect x="0" y="0" width="1060" height="1230" fill="#ffffff"/>
+
+  <!-- ===================== EDGES (100% PLANAR — ZERO CROSSINGS) ===================== -->
+  <!-- Main vertical spine -->
+  <path class="edge-path" d="M 450 110 L 450 148"/>
+  <path class="edge-path" d="M 450 226 L 450 268"/>
+  <path class="edge-path" d="M 450 354 L 450 418"/>
+  <text class="edge-lbl" x="462" y="391" text-anchor="start">B: scaffolded friction</text>
+
+  <path class="edge-path" d="M 450 498 L 450 542"/>
+  <path class="edge-path" d="M 450 622 L 450 666"/>
+  <path class="edge-path" d="M 450 746 L 450 794"/>
+
+  <!-- Exit 1: rejected, i = 1 (Inner-right loop back to RetrievalNode -> next round-robin auditor) -->
+  <path class="edge-path" d="M 665 848 C 775 848, 775 459, 652 459"/>
+  <text class="edge-lbl" x="758" y="646" text-anchor="start">rejected,</text>
+  <text class="edge-lbl" x="758" y="666" text-anchor="start">i = 1</text>
+
+  <!-- Exit 2: rejected, i = 2 (Bottom-left to TutorNode) -->
+  <path class="edge-path" d="M 353 877 C 310 918, 265 942, 245 978"/>
+  <text class="edge-lbl" x="318" y="942" text-anchor="start">rejected, i = 2</text>
+
+  <!-- TutorNode return to User defends draft (Left corridor — zero crossings) -->
+  <path class="edge-path" d="M 135 980 C 42 910, 42 707, 258 707"/>
+
+  <!-- Exit 3: approved or i = i_max (Bottom-right to SynthesisNode) -->
+  <path class="edge-path" d="M 547 877 C 605 918, 660 942, 695 978"/>
+  <text class="edge-lbl" x="646" y="916" text-anchor="start">approved or</text>
+  <text class="edge-lbl" x="646" y="935" text-anchor="start">i = i_max (3)</text>
+
+  <!-- Condition A direct path (Outer-right highway — zero crossings) -->
+  <path class="edge-path" d="M 625 312 C 955 312, 955 810, 820 978"/>
+  <text class="edge-lbl" x="910" y="605" text-anchor="start">A: zero friction</text>
+
+  <!-- SynthesisNode to Final export -->
+  <path class="edge-path" d="M 750 1060 L 750 1116"/>
+
+  <!-- ===================== NODES ===================== -->
+  <!-- 1. Session start -->
+  <ellipse class="shape-gray" cx="450" cy="70" rx="195" ry="40"/>
+  <text class="node-title" x="450" y="65" text-anchor="middle">Session start:</text>
+  <text class="node-sub" x="450" y="88" text-anchor="middle">Condition A or B assigned</text>
+
+  <!-- 2. User writes draft -->
+  <rect class="box-white" x="255" y="150" width="390" height="76" rx="14" ry="14"/>
+  <text class="node-title" x="450" y="182" text-anchor="middle">User writes draft of section s</text>
+  <text class="node-sub" x="450" y="206" text-anchor="middle">(draft time, tokens, TTR, MTLD logged)</text>
+
+  <!-- 3. Experimental router -->
+  <polygon class="shape-gray" points="450,270 625,312 450,354 275,312"/>
+  <text class="node-title" x="450" y="318" text-anchor="middle">Experimental router</text>
+
+  <!-- 4. RetrievalNode -->
+  <rect class="box-white" x="250" y="420" width="400" height="78" rx="14" ry="14"/>
+  <text class="node-title" x="450" y="453" text-anchor="middle">RetrievalNode</text>
+  <text class="node-sub" x="450" y="477" text-anchor="middle">domain-filtered RAG + anchors (k = 15 → top 5)</text>
+
+  <!-- 5. CommitteeNode -->
+  <rect class="box-white" x="265" y="544" width="370" height="78" rx="14" ry="14"/>
+  <text class="node-title" x="450" y="577" text-anchor="middle">CommitteeNode (round-robin)</text>
+  <text class="node-sub" x="450" y="601" text-anchor="middle">Legal | Financial | Technical auditor</text>
+
+  <!-- 6. User defends draft -->
+  <rect class="box-white" x="260" y="668" width="380" height="78" rx="14" ry="14"/>
+  <text class="node-title" x="450" y="701" text-anchor="middle">User defends draft</text>
+  <text class="node-sub" x="450" y="725" text-anchor="middle">(dwell time, tokens, TTR, MTLD logged)</text>
+
+  <!-- 7. EvaluateNode -->
+  <polygon class="shape-gray" points="450,796 665,848 450,900 235,848"/>
+  <text class="node-title" x="450" y="843" text-anchor="middle">EvaluateNode</text>
+  <text class="node-sub" x="450" y="866" text-anchor="middle">APPROVED / REJECTED</text>
+
+  <!-- 8. TutorNode -->
+  <rect class="box-white" x="75" y="980" width="320" height="80" rx="14" ry="14"/>
+  <text class="node-title" x="235" y="1014" text-anchor="middle">TutorNode (scaffolding)</text>
+  <text class="node-sub" x="235" y="1038" text-anchor="middle">normative hint, no drafting</text>
+
+  <!-- 9. SynthesisNode -->
+  <rect class="box-white" x="605" y="980" width="290" height="80" rx="14" ry="14"/>
+  <text class="node-title" x="750" y="1014" text-anchor="middle">SynthesisNode</text>
+  <text class="node-sub" x="750" y="1038" text-anchor="middle">formal section text</text>
+
+  <!-- 10. Final export -->
+  <ellipse class="shape-gray" cx="750" cy="1158" rx="245" ry="40"/>
+  <text class="node-sub" x="750" y="1164" text-anchor="middle">Next section / NASA-TLX / .docx &amp; CSV export</text>
+</svg>

@@ -1,7 +1,9 @@
-"""Definición de las secciones contractuales para el flujo multi-sección.
+"""Definición de las secciones contractuales para el flujo multi-sección (Caso Maestro TI — Mínima Cuantía).
 
 Cada sección define qué tipo de input requiere, qué agentes del comité
 participan en la fricción, y cómo se muestra en la interfaz.
+Las descripciones e instrucciones están redactadas en tono neutral y abierto
+para no sesgar ni entregar respuestas resueltas a la Condición A frente a la Condición B.
 """
 
 from __future__ import annotations
@@ -21,53 +23,68 @@ class SeccionContractual:
     requiere_friccion: bool = True
 
 
-# Las 5 secciones del prototipo (UNSPSC omitida)
+# Las 4 secciones argumentativas del Estudio Previo + resumen final
 SECCIONES: list[SeccionContractual] = [
     SeccionContractual(
         id="justificacion",
-        nombre="Justificación de la Necesidad",
-        descripcion="Justificación de la necesidad y descripción de la entidad contratante.",
-        instruccion_usuario=(
-            "Describa brevemente la necesidad que motiva esta contratación. "
-            "¿Por qué la entidad requiere este bien o servicio? "
-            "¿Qué problema se resuelve o qué objetivo estratégico se cumple?"
+        nombre="Justificación y descripción de la necesidad",
+        descripcion=(
+            "Descripción de la necesidad operativa institucional, riesgos de no contratar "
+            "y fundamento de planeación y selección para adelantar la Mínima Cuantía."
         ),
+        instruccion_usuario=(
+            "Explique la necesidad operativa que motiva la contratación, los riesgos institucionales "
+            "de no intervenir los equipos y el sustento jurídico y de planeación que respalda "
+            "adelantar el proceso por la modalidad de Mínima Cuantía con base en los insumos del caso."
+        ),
+        agentes_friccion=["juridico", "financiero", "tecnico"],
     ),
     SeccionContractual(
         id="objeto_especificaciones",
-        nombre="Objeto y Especificaciones Técnicas",
-        descripcion="Descripción del objeto contractual y sus especificaciones técnicas detalladas.",
-        instruccion_usuario=(
-            "Defina el objeto del contrato y las especificaciones técnicas "
-            "del bien o servicio a adquirir. Incluya cantidades, características, "
-            "estándares de calidad y requisitos funcionales."
+        nombre="Objeto, condiciones técnicas y obligaciones específicas",
+        descripcion=(
+            "Definición del alcance del objeto contractual, clasificación de bienes y servicios "
+            "y obligaciones técnicas verificables exigibles al contratista."
         ),
+        instruccion_usuario=(
+            "Precise el alcance del objeto contractual, su clasificación en el catálogo de bienes y servicios "
+            "y las condiciones y obligaciones técnicas verificables que deberá cumplir el contratista "
+            "durante la ejecución, tomando como base el Insumo 1 del caso."
+        ),
+        agentes_friccion=["tecnico", "juridico", "financiero"],
     ),
     SeccionContractual(
         id="valor_presupuesto",
-        nombre="Valor Estimado y Apropiación Presupuestal",
-        descripcion="Valor total estimado, vigencia, apropiación presupuestal (CDP, rubro).",
+        nombre="Valor estimado y justificación del presupuesto",
+        descripcion=(
+            "Determinación y sustento económico del valor estimado del contrato "
+            "y mecanismos de control presupuestal a partir del Estudio de Mercado."
+        ),
         instruccion_usuario=(
-            "Indique el valor estimado del contrato, cómo se determinó (estudio de mercado, "
-            "históricos, cotizaciones), la vigencia del acuerdo, y los datos de la "
-            "apropiación presupuestal (CDP, rubro, descripción, valor)."
+            "Defina y sustente el valor oficial estimado del contrato y las reglas de manejo "
+            "y control presupuestal aplicables al proceso, utilizando la información del Estudio de Mercado "
+            "y la disponibilidad presupuestal (CDP) registrada en el Insumo 2."
         ),
         agentes_friccion=["financiero", "juridico"],
     ),
     SeccionContractual(
         id="forma_pago_ejecucion",
-        nombre="Forma de Pago, Plazo y Lugar de Ejecución",
-        descripcion="Condiciones de pago, plazo de ejecución y lugar donde se desarrollará el contrato.",
-        instruccion_usuario=(
-            "Describa la forma de pago propuesta (anticipos, pagos parciales, pago único), "
-            "el plazo de ejecución del contrato y el lugar donde se ejecutará."
+        nombre="Plazo, lugar de ejecución, forma de pago, experiencia y garantías",
+        descripcion=(
+            "Definición del plazo, lugar de ejecución, condiciones de desembolso, "
+            "requisitos habilitantes y cobertura de riesgos contractuales."
         ),
-        agentes_friccion=["financiero", "juridico", "tecnico"],
+        instruccion_usuario=(
+            "Establezca el plazo y el lugar de ejecución del contrato, las condiciones y requisitos "
+            "de la forma de pago, la experiencia mínima requerida para los oferentes y la decisión "
+            "justificada de la Entidad respecto a la exigencia o exoneración de garantías."
+        ),
+        agentes_friccion=["juridico", "financiero", "tecnico"],
     ),
     SeccionContractual(
         id="resumen_final",
-        nombre="Resumen y Descarga del Documento",
-        descripcion="Consolidación de todas las secciones en un documento descargable.",
+        nombre="Resumen, Encuesta NASA-TLX y Descarga en Word (.docx) / Markdown (.md)",
+        descripcion="Consolidación de las 4 secciones del Estudio Previo y exportación limpia en Word (.docx) y Markdown (.md).",
         instruccion_usuario="",
         requiere_friccion=False,
     ),
